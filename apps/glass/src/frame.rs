@@ -231,8 +231,8 @@ fn sidebar(cx: &mut Cx, dash: &mut Dash, root: &mut Ui, rect: Rect) {
     let nav = cx.script.cached("nav", |s| s.call("nav", ()));
     let items: Vec<Value> = nav.as_array().cloned().unwrap_or_default();
 
-    // The mark and the name. The traffic lights sit above them.
-    let top = rect.top() + 46.0;
+    // The mark and the name. The window buttons sit above the panel, on the background.
+    let top = rect.top() + 24.0;
     icon(&painter, "sparkles", pos2(rect.left() + 30.0, top + 16.0), 26.0, cx.theme.accent);
     paint_text(&painter, pos2(rect.left() + 50.0, top + 2.0), Align2::LEFT_TOP, "vchudaev", rounded(16.0), cx.theme.text, 1);
     painter.text(pos2(rect.left() + 50.0, top + 21.0), Align2::LEFT_TOP, "Dashboard", font(11.5), cx.theme.soft);

@@ -113,7 +113,10 @@ pub fn layout(section, w, h, detail) {
     let gap = 16.0;
     let side = 214.0;
     let out = #{};
-    out["sidebar"] = [m, m, side, h - m * 2.0];
+    // The window's close, minimise and zoom buttons sit in the top left corner, on the bare
+    // background. The sidebar starts below them.
+    let lights = 38.0;
+    out["sidebar"] = [m, lights, side, h - lights - m];
     let x = m + side + gap;
     let cw = w - x - m;
     out["header"] = [x + 6.0, m + 6.0, cw - 12.0, 64.0];
