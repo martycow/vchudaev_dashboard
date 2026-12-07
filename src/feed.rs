@@ -23,8 +23,23 @@ pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
                 .map(|r| json!({"number": r.number, "company": r.company, "role": r.role, "location": r.location, "stage": r.stage, "applied": r.applied, "due": r.due, "late": r.is_overdue(&now), "active": r.is_active(), "hit": r.matches(&query)}))
                 .collect();
             let editing = dash.apps.draft.as_ref().map(|d| d.number as i64).unwrap_or(-1);
+            // The locations already in use, the most used first, narrowed by what is typed.
+            let typed = dash.text("app.location.typed").trim().to_lowercase();
+            let mut used: Vec<(String, usize)> = Vec::new();
+            for r in &dash.store.applications.rows {
+                let place = r.location.trim();
+                if place.is_empty() {
+                    continue;
+                }
+                match used.iter_mut().find(|(name, _)| name.eq_ignore_ascii_case(place)) {
+                    Some(found) => found.1 += 1,
+                    None => used.push((place.to_string(), 1)),
+                }
+            }
+            used.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            let locations: Vec<&String> = used.iter().map(|(name, _)| name).filter(|name| name.to_lowercase().contains(&typed)).take(8).collect();
             let history: Vec<Value> = if editing >= 0 { dash.store.application_history(editing as u32, 12).iter().map(|h| json!({"field": h.field, "old": h.old, "new": h.new, "at": h.at, "source": h.source})).collect() } else { vec![] };
-            json!({"rows": rows, "total": rows.len(), "active": dash.store.active().len(), "editing": editing, "detail": detail as f64, "stages": STAGES, "history": history})
+            json!({"rows": rows, "total": rows.len(), "active": dash.store.active().len(), "editing": editing, "detail": detail as f64, "stages": STAGES, "history": history, "locations": locations})
         }
         "cards" => {
             let query = dash.text("cards.query");
@@ -83,9 +98,49 @@ pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
             };
             json!({"enabled": m.enabled, "account": m.user, "recipient": m.recipient, "auto": m.auto_apply, "busy": dash.mail_busy, "last_scan": dash.mail_state.last_scan, "pending": pending, "history": history, "report": report})
         }
+        // The live line under each box of the system map.
+        "flow" => {
+            let repo = |kind: &str| match dash.repos.iter().find(|r| r.kind == kind) {
+                Some(r) if !r.exists => "not found".to_string(),
+                Some(r) if r.changed.is_empty() && r.ahead == 0 => format!("{}, clean", r.branch),
+                Some(r) => format!("{} to publish", r.changed.len() + r.ahead as usize),
+                None => "reading…".to_string(),
+            };
+            let settings = &dash.store.settings;
+            let mail = if !settings.mail.enabled {
+                "check is off".to_string()
+            } else if dash.mail_state.last_scan.is_empty() {
+                "not checked yet".to_string()
+            } else {
+                format!("checked {}", dash.mail_state.last_scan.get(5..).unwrap_or(""))
+            };
+            let engine = crate::ai::PROVIDERS.iter().find(|p| p.0 == settings.provider).map(|p| p.1).unwrap_or("AI").split(" (").next().unwrap_or("AI");
+            let bar = if settings.busy_bar.enabled { format!("{} follow-ups due", dash.store.overdue().len()) } else { "sync is off".to_string() };
+            let app_repo = match &dash.update {
+                Some(u) if u.behind > 0 => format!("{} new commits", u.behind),
+                _ => repo("manager"),
+            };
+            let visits = dash.report.days.last().map(|d| format!("{} visits on {}", d.visits, d.date.get(5..).unwrap_or(""))).unwrap_or_else(|| "counts visits".to_string());
+            json!({"live": {
+                "you": "the source of facts",
+                "mail": mail,
+                "claude": "tools over stdio",
+                "app": format!("v{}, on this Mac", env!("CARGO_PKG_VERSION")),
+                "ai": engine,
+                "bar": bar,
+                "journey": format!("{} cards, {} apps", dash.store.cards.len(), dash.store.applications.rows.len()),
+                "resume": repo("resume"),
+                "site": repo("site"),
+                "manager": app_repo,
+                "actions": "builds the site",
+                "pi": "pulls every 5 min",
+                "cloud": visits,
+                "people": "read vchudaev.dev",
+            }})
+        }
         "settings" => {
             dash.ask_secrets();
-            let repos: Vec<Value> = crate::model::REPOS.iter().map(|kind| json!({"kind": kind, "label": crate::model::settings::repo_label(kind), "blurb": crate::model::settings::repo_blurb(kind), "exists": dash.store.settings.repo_path(kind).join(".git").exists()})).collect();
+            let repos: Vec<Value> = crate::model::REPOS.iter().map(|kind| json!({"kind": kind, "public": repo_public(kind), "label": crate::model::settings::repo_label(kind), "blurb": crate::model::settings::repo_blurb(kind), "exists": dash.store.settings.repo_path(kind).join(".git").exists()})).collect();
             let stored: serde_json::Map<String, Value> = dash.secrets.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect();
             // What the Busy Bar would show now. The script is run again every few seconds, not every frame.
             static BAR: std::sync::Mutex<(f64, Value)> = std::sync::Mutex::new((-10.0, Value::Null));
@@ -103,20 +158,24 @@ pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
                 "engines": engines,
                 "engine": dash.store.settings.provider,
                 "dark": dash.dark,
-                "prefs_file": crate::app::prefs_file().to_string_lossy(),
+                "prefs_file": short(&crate::app::prefs_file().to_string_lossy()),
                 "build": format!("v{} · commit {}", crate::selfupdate::VERSION, crate::selfupdate::BUILD_HASH),
                 "update": {"line": dash.update_line(), "busy": dash.update_busy, "ready": dash.update.as_ref().is_some_and(|u| u.available() && u.error.is_none())},
-                "mcp": format!("{} --mcp", crate::act::mcp_binary()),
+                "mcp": short(&format!("{} --mcp", crate::act::mcp_binary())),
                 "repos": repos,
                 "stored": stored,
                 "targets": dash.store.settings.targets.len(),
                 "bar": bar,
-                "data_dir": crate::model::Settings::data_dir().to_string_lossy(),
+                "data_dir": short(&crate::model::Settings::data_dir().to_string_lossy()),
+                "repo": short(&dash.store.settings.repo_path("manager").to_string_lossy()),
             })
         }
         "analytics" => {
-            let days: Vec<Value> = dash.report.days.iter().map(|d| json!({"date": d.date, "short": d.date.get(5..).unwrap_or(""), "visits": d.visits, "page_views": d.page_views, "requests": d.requests})).collect();
-            json!({"days": days})
+            // The last 30 days, and today by the hour in this Mac's time zone.
+            let days: Vec<Value> = dash.report.last(30).iter().map(|d| json!({"date": d.date, "short": d.date.get(5..).unwrap_or(""), "visits": d.visits, "page_views": d.page_views, "requests": d.requests})).collect();
+            let time = chrono::Local::now();
+            let hours: Vec<Value> = dash.report.hours_of(time.date_naive(), chrono::Timelike::hour(&time)).iter().map(|(h, n)| json!({"hour": format!("{h:02}"), "visits": n.visits, "page_views": n.page_views, "requests": n.requests})).collect();
+            json!({"days": days, "hours": hours, "recorded": dash.report.days.len(), "fetched_at": dash.report.fetched_at, "today": time.format("%A, %B %-d").to_string(), "problems": dash.report.errors})
         }
         _ => {
             let time = chrono::Local::now();
@@ -125,7 +184,7 @@ pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
             let mut due: Vec<_> = rows.iter().filter(|r| r.is_active() && (!r.due.is_empty() || !r.next_step.is_empty())).collect();
             due.sort_by_key(|r| if r.due.is_empty() { "9".to_string() } else { r.due.clone() });
             let next: Vec<Value> = due.iter().map(|r| json!({"company": r.company, "role": r.role, "next_step": r.next_step, "due": r.due, "stage": r.stage, "late": r.is_overdue(&now)})).collect();
-            let repos: Vec<Value> = dash.repos.iter().map(|r| json!({"name": folder(&r.path), "branch": r.branch, "changed": r.changed.len()})).collect();
+            let repos: Vec<Value> = dash.repos.iter().map(|r| json!({"kind": r.kind, "public": repo_public(&r.kind), "name": folder(&r.path), "branch": r.branch, "changed": r.changed.len()})).collect();
             json!({
                 "name": "Slava",
                 "hour": chrono::Timelike::hour(&time),
@@ -146,4 +205,12 @@ pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
     // The fields of Settings ("cfg.…") are many; only Settings gets them.
     data["ui"] = Value::Object(if section == "settings" { dash.ui.clone() } else { dash.ui.iter().filter(|(key, _)| !key.starts_with("cfg.")).map(|(k, v)| (k.clone(), v.clone())).collect() });
     data
+}
+
+/// A path as a person writes it: the home folder is "~".
+fn short(path: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && path.starts_with(&home) => format!("~{}", &path[home.len()..]),
+        _ => path.to_string(),
+    }
 }

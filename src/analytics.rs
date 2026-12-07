@@ -23,6 +23,16 @@ pub struct Day {
     pub page_views: u64,
 }
 
+/// One hour of today. `hour` is the start of the hour in UTC, as Cloudflare gives it
+/// ("2026-12-07T14:00:00Z").
+#[derive(Clone, Default, Serialize, Deserialize, Debug)]
+pub struct Hour {
+    pub hour: String,
+    pub requests: u64,
+    pub visits: u64,
+    pub page_views: u64,
+}
+
 pub type Rows = Vec<(String, u64)>;
 
 #[derive(Clone, Default, Serialize, Deserialize, Debug)]
@@ -33,6 +43,9 @@ pub struct Report {
     pub zone_id: String,
     /// Every day ever fetched, oldest first.
     pub days: Vec<Day>,
+    /// Today, hour by hour, from local midnight to the last read.
+    #[serde(default)]
+    pub hours: Vec<Hour>,
     pub pages: Rows,
     pub countries: Rows,
     pub referrers: Rows,
@@ -88,6 +101,23 @@ impl Report {
     pub fn total(&self, n: usize, f: impl Fn(&Day) -> u64) -> u64 {
         self.last(n).iter().map(f).sum()
     }
+
+    /// The hours of the local day `day`, from 00 to `until` (an hour of the day): one entry
+    /// for each hour, zeros where Cloudflare saw nothing.
+    pub fn hours_of(&self, day: chrono::NaiveDate, until: u32) -> Vec<(u32, Hour)> {
+        use chrono::Timelike;
+        let mut out: Vec<(u32, Hour)> = (0..=until.min(23)).map(|h| (h, Hour::default())).collect();
+        for hour in &self.hours {
+            let Ok(at) = chrono::DateTime::parse_from_rfc3339(&hour.hour) else { continue };
+            let local = at.with_timezone(&chrono::Local);
+            if local.date_naive() == day {
+                if let Some(slot) = out.get_mut(local.hour() as usize) {
+                    slot.1 = hour.clone();
+                }
+            }
+        }
+        out
+    }
 }
 
 fn agent() -> ureq::Agent {
@@ -141,7 +171,9 @@ fn rows(v: Vec<Value>, dim: &str) -> Rows {
 pub fn fetch(token: &str, zone: &str, range_days: u32) -> Result<Report, String> {
     let range_days = range_days.clamp(1, 30);
     let now = chrono::Utc::now();
-    let since = (now - chrono::Duration::days(range_days as i64)).format("%Y-%m-%dT00:00:00Z").to_string();
+    // Whole days only, so a saved day is never replaced by a part of it. Cloudflare takes a
+    // range of 30 days at most, so with today that is 29 days back.
+    let since = (now - chrono::Duration::days(range_days as i64 - 1)).format("%Y-%m-%dT00:00:00Z").to_string();
     let until = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let mut report = Report::load();
     report.errors.clear();
@@ -168,6 +200,31 @@ pub fn fetch(token: &str, zone: &str, range_days: u32) -> Result<Report, String>
         Err(e) => report.errors.push(format!("Page views by day: {e}")),
     }
     report.days = days.into_values().filter(|d| !d.date.is_empty()).collect();
+
+    // Today by the hour, from local midnight. A second look at the same counters, so a failure is only noted.
+    let midnight = chrono::Local::now().date_naive().and_hms_opt(0, 0, 0).and_then(|t| t.and_local_timezone(chrono::Local).earliest()).map(|t| t.with_timezone(&chrono::Utc)).unwrap_or(now - chrono::Duration::hours(24));
+    let today = midnight.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    match groups(token, zone, &today, &until, "datetimeHour", "", "datetimeHour_ASC", 100) {
+        Ok(all) => {
+            let mut hours: BTreeMap<String, Hour> = BTreeMap::new();
+            for g in &all {
+                let at = g["dimensions"]["datetimeHour"].as_str().unwrap_or("").to_string();
+                hours.insert(at.clone(), Hour { hour: at, requests: g["count"].as_u64().unwrap_or(0), visits: g["sum"]["visits"].as_u64().unwrap_or(0), page_views: 0 });
+            }
+            match groups(token, zone, &today, &until, "datetimeHour", PAGES, "datetimeHour_ASC", 100) {
+                Ok(pages) => {
+                    for g in &pages {
+                        if let Some(hour) = hours.get_mut(g["dimensions"]["datetimeHour"].as_str().unwrap_or("")) {
+                            hour.page_views = g["count"].as_u64().unwrap_or(0);
+                        }
+                    }
+                }
+                Err(e) => report.errors.push(format!("Page views by hour: {e}")),
+            }
+            report.hours = hours.into_values().filter(|h| !h.hour.is_empty()).collect();
+        }
+        Err(e) => report.errors.push(format!("Today by hour: {e}")),
+    }
 
     let part = |name: &str, dim: &str, filter: &str, limit: u32, into: &mut Rows, errors: &mut Vec<String>| match groups(token, zone, &since, &until, dim, filter, "count_DESC", limit) {
         Ok(v) => *into = rows(v, dim),
@@ -202,6 +259,19 @@ mod tests {
         }
         assert_eq!(r.total(7, |d| d.visits), 14);
         assert_eq!(r.total(30, |d| d.page_views), 10);
+    }
+
+    #[test]
+    fn hours_of_today_fill_the_day_from_midnight() {
+        use chrono::{TimeZone, Timelike};
+        let nine = chrono::Local.with_ymd_and_hms(2026, 12, 7, 9, 0, 0).unwrap();
+        let yesterday = chrono::Local.with_ymd_and_hms(2026, 12, 6, 23, 0, 0).unwrap();
+        let stamp = |t: chrono::DateTime<chrono::Local>| t.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let r = Report { hours: vec![Hour { hour: stamp(yesterday), requests: 50, visits: 9, page_views: 9 }, Hour { hour: stamp(nine), requests: 40, visits: 3, page_views: 5 }], ..Default::default() };
+        let hours = r.hours_of(nine.date_naive(), 11);
+        assert_eq!(hours.len(), 12, "00 to 11");
+        assert_eq!(hours[nine.hour() as usize].1.visits, 3);
+        assert_eq!(hours.iter().map(|(_, h)| h.visits).sum::<u64>(), 3, "yesterday's hour is not today");
     }
 
     #[test]

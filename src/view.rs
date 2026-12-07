@@ -88,8 +88,21 @@ fn stat(cx: &mut Cx, root: &mut Ui, d: &mut Draw, name: &str, node: &Value) {
         }
         badge(ui, Rect::from_min_size(r.left_top() + vec2(18.0, 18.0), vec2(38.0, 38.0)), &text(&node["icon"]), tint, 19.0);
         let o = ui.opacity();
-        paint_text(ui.painter(), r.left_top() + vec2(18.0, 64.0), Align2::LEFT_TOP, &text(&node["value"]), ui::rounded(38.0), alpha(cx.theme.text, o), 2);
-        ui.painter().text(r.left_top() + vec2(19.0, 112.0), Align2::LEFT_TOP, text(&node["label"]), font(13.5), alpha(cx.theme.text, o * 0.86));
+        // With a note (a second, quieter line) everything sits a little higher.
+        let note = text(&node["note"]);
+        let lift = if note.is_empty() { 0.0 } else { 8.0 };
+        paint_text(ui.painter(), r.left_top() + vec2(18.0, 64.0 - lift), Align2::LEFT_TOP, &text(&node["value"]), ui::rounded(38.0), alpha(cx.theme.text, o), 2);
+        paint_text(ui.painter(), r.left_top() + vec2(19.0, 112.0 - lift), Align2::LEFT_TOP, &text(&node["label"]), font(13.5), alpha(cx.theme.text, o * 0.86), if node["selected"] == true { 1 } else { 0 });
+        if !note.is_empty() {
+            ui.painter().text(r.left_top() + vec2(19.0, 123.0), Align2::LEFT_TOP, note, font(11.0), alpha(cx.theme.soft, o));
+        }
+        if node["selected"] == true {
+            ui.painter().circle_filled(r.right_top() + vec2(-24.0, 24.0), 4.0, alpha(tint, o));
+        }
+        let hint = text(&node["hint"]);
+        if !hint.is_empty() {
+            response.on_hover_text(hint);
+        }
     });
 }
 
@@ -101,6 +114,7 @@ pub fn nodes(cx: &mut Cx, root: &mut Ui, d: &mut Draw, nodes: &Value) {
         let id = Id::new(&name);
         match node["kind"].as_str().unwrap_or("") {
             "stat" => stat(cx, root, d, &name, node),
+            "flow" => flow(cx, root, d, id, rect, node),
             "plain" => cx.plain(root, &name, rect, |cx, ui| {
                 ui.set_clip_rect(rect.expand2(vec2(num(&node["bleed"], 6.0), num(&node["bleed_y"], 6.0))).intersect(cx.screen));
                 items(cx, ui, d, id, &node["items"]);
@@ -177,6 +191,7 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
                     });
                 }
             });
+            ui.add_space(num(&node["after"], 4.0));
         }
         "heading" => {
             label(ui, &text(&node["text"]), ui::rounded(num(&node["size"], 20.0)), cx.theme.text, 2);
@@ -193,6 +208,12 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
         }
         "space" => {
             ui.add_space(num(&node["size"], 6.0));
+        }
+        // A bare icon in a line of text.
+        "icon" => {
+            let size = num(&node["size"], 15.0);
+            let (spot, _) = ui.allocate_exact_size(vec2(size + 3.0, size + 4.0), Sense::hover());
+            crate::icons::icon(ui.painter(), &text(&node["icon"]), spot.center(), size, alpha(color(&node["color"], cx.theme.soft), o));
         }
         "empty" => {
             ui.add_space(num(&node["top"], 60.0));
@@ -250,16 +271,23 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
                     ui.spacing_mut().item_spacing = vec2(gap.min(6.0), 6.0);
                     items(cx, ui, d, id, &node["items"]);
                 });
+            } else if node["right"].is_array() || node["h"].is_number() {
+                // A line with a fixed height: what is at the left and what is at the right
+                // share one middle line, whatever their own heights are.
+                let height = num(&node["h"], 34.0);
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_height(height);
+                    ui.spacing_mut().item_spacing.x = gap;
+                    items(cx, ui, d, id, &node["items"]);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        items(cx, ui, d, id.with("right"), &node["right"]);
+                    });
+                });
             } else {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     items(cx, ui, d, id, &node["items"]);
-                    if node["right"].is_array() {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
-                            items(cx, ui, d, id.with("right"), &node["right"]);
-                        });
-                    }
                 });
             }
         }
@@ -279,7 +307,7 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
             let clicked = if node["wide"] == true {
                 ui::wide_button(cx, ui, &name, &text(&node["icon"]), &text(&node["text"]), tint, enabled)
             } else {
-                ui::button(cx, ui, &name, &text(&node["icon"]), &text(&node["text"]), node["color"].is_array().then_some(tint), enabled)
+                ui::button(cx, ui, &name, &text(&node["icon"]), &text(&node["text"]), node["color"].is_array().then_some(tint), enabled, node["small"] == true)
             };
             if clicked {
                 d.fire(node);
@@ -366,6 +394,7 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
                 }
             });
         }
+        "date" => date(cx, ui, d, node),
         "toggle" => {
             if let Some(key) = node["bind"].as_str() {
                 let mut on = d.st.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
@@ -437,6 +466,10 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
             badge(ui, Rect::from_min_size(head.min + vec2(0.0, 2.0), vec2(38.0, 38.0)), &text(&node["icon"]), tint, 19.0);
             paint_text(ui.painter(), head.min + vec2(50.0, 2.0), Align2::LEFT_TOP, &text(&node["title"]), font(15.0), alpha(cx.theme.text, o), 1);
             ui.painter().text(head.min + vec2(50.0, 24.0), Align2::LEFT_TOP, text(&node["sub"]), font(11.5), alpha(cx.theme.soft, o));
+            if let Some(sign) = node["mark"].as_str() {
+                let width = ui.painter().layout_no_wrap(text(&node["title"]), ui::weighted_font(15.0, 1), Color32::WHITE).size().x;
+                crate::icons::icon(ui.painter(), sign, head.min + vec2(50.0 + width + 11.0, 11.0), 12.0, alpha(cx.theme.soft, o));
+            }
             let mark = &node["chip"];
             if mark.is_object() {
                 let spot = Rect::from_min_max(pos2(head.right() - 78.0, head.top() + 8.0), head.right_bottom());
@@ -452,6 +485,242 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
 
 /// A line of a list: a mark at the left, a title with a quieter line under it, and details
 /// at the right. The whole line is one click target.
+fn bezier(p: [Pos2; 4], t: f32) -> Pos2 {
+    let u = 1.0 - t;
+    let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+    pos2(w[0] * p[0].x + w[1] * p[1].x + w[2] * p[2].x + w[3] * p[3].x, w[0] * p[0].y + w[1] * p[1].y + w[2] * p[2].y + w[3] * p[3].y)
+}
+
+/// The path between two boxes: between the sides that face each other, or over the top
+/// of everything ("over") for a long way back.
+fn route(a: Rect, b: Rect, over: f32) -> [Pos2; 4] {
+    if over > 0.0 {
+        let (s, e) = (a.center_top(), b.center_top());
+        let lift = vec2(0.0, -over * 4.0 / 3.0);
+        return [s, s + lift, e + lift, e];
+    }
+    let delta = b.center() - a.center();
+    if delta.x.abs() * 0.75 > delta.y.abs() {
+        let (s, e) = if delta.x > 0.0 { (a.right_center(), b.left_center()) } else { (a.left_center(), b.right_center()) };
+        let k = (e.x - s.x) * 0.5;
+        [s, s + vec2(k, 0.0), e - vec2(k, 0.0), e]
+    } else {
+        let (s, e) = if delta.y > 0.0 { (a.center_bottom(), b.center_top()) } else { (a.center_top(), b.center_bottom()) };
+        let k = (e.y - s.y) * 0.5;
+        [s, s + vec2(0.0, k), e - vec2(0.0, k), e]
+    }
+}
+
+/// The system map: glass boxes at places from 0 to 1, and lines between them with dots
+/// that travel the way the data goes. A box under the pointer lights its own lines.
+fn flow(cx: &mut Cx, root: &mut Ui, d: &mut Draw, id: Id, rect: Rect, node: &Value) {
+    let boxes = list(&node["boxes"]);
+    let size = vec2(num(&node["box_w"], 178.0), num(&node["box_h"], 60.0));
+    let over = num(&node["over"], 34.0);
+    let area = Rect::from_min_max(rect.min + vec2(size.x * 0.5 + 4.0, size.y * 0.5 + over + 8.0), rect.max - vec2(size.x * 0.5 + 4.0, size.y * 0.5 + 6.0));
+    let o = cx.fade;
+    let place = |b: &Value| {
+        let grow = if b["big"] == true { vec2(14.0, 12.0) } else { vec2(0.0, 0.0) };
+        Rect::from_center_size(pos2(area.left() + num(&b["x"], 0.5) * area.width(), area.top() + num(&b["y"], 0.5) * area.height()), size + grow)
+    };
+    let find = |name: &str| boxes.iter().find(|b| b["id"] == name);
+    let pointer = root.input(|i| i.pointer.hover_pos());
+    let hovered: Option<String> = pointer.and_then(|p| boxes.iter().find(|b| place(b).contains(p)).map(|b| text(&b["id"])));
+    let painter = root.painter().with_clip_rect(rect.expand(8.0).intersect(cx.screen));
+    let t = cx.now as f32;
+    let plate = if root.visuals().dark_mode { Color32::from_gray(30) } else { Color32::from_gray(252) };
+
+    let mut labels: Vec<(Pos2, String, Color32, f32)> = vec![];
+    for (i, edge) in list(&node["edges"]).iter().enumerate() {
+        let (Some(a), Some(b)) = (find(&text(&edge["from"])), find(&text(&edge["to"]))) else { continue };
+        let lit = hovered.as_ref().is_none_or(|h| edge["from"] == h.as_str() || edge["to"] == h.as_str());
+        let strength = root.ctx().animate_value_with_time(id.with(("edge", i)), if lit { 1.0 } else { 0.18 }, 0.2) * o;
+        let points = route(place(a), place(b), if edge["over"] == true { over } else { 0.0 });
+        let (from, to) = (color(&a["color"], cx.theme.accent), color(&b["color"], cx.theme.accent));
+        // The line takes the colour of the box it leaves and turns into the colour of the box it enters.
+        let steps = 28;
+        let line: Vec<Pos2> = (0..=steps).map(|n| bezier(points, n as f32 / steps as f32)).collect();
+        for n in 0..steps {
+            let paint = from.lerp_to_gamma(to, (n as f32 + 0.5) / steps as f32);
+            painter.line_segment([line[n], line[n + 1]], Stroke::new(6.0, alpha(paint, 0.10 * strength)));
+            painter.line_segment([line[n], line[n + 1]], Stroke::new(1.6, alpha(paint, 0.62 * strength)));
+        }
+        // The head of the arrow.
+        let (tip, back) = (points[3], bezier(points, 0.94));
+        let along = (tip - back).normalized();
+        let across = vec2(-along.y, along.x);
+        painter.add(Shape::convex_polygon(vec![tip, tip - along * 9.0 + across * 4.5, tip - along * 9.0 - across * 4.5], alpha(to, 0.95 * strength), Stroke::NONE));
+        // Dots that travel with the data; a line that answers has dots that travel back too.
+        let dots = 3;
+        for n in 0..dots {
+            let at = (t * 0.22 + n as f32 / dots as f32 + i as f32 * 0.137) % 1.0;
+            let fade = (at * (1.0 - at) * 4.0).min(1.0);
+            let paint = from.lerp_to_gamma(to, at);
+            painter.circle_filled(bezier(points, at), 5.5, alpha(paint, 0.22 * fade * strength));
+            painter.circle_filled(bezier(points, at), 2.6, alpha(paint.lerp_to_gamma(Color32::WHITE, 0.35), fade * strength));
+            if edge["both"] == true {
+                let at = 1.0 - (t * 0.22 + (n as f32 + 0.5) / dots as f32 + i as f32 * 0.137) % 1.0;
+                painter.circle_filled(bezier(points, at), 2.0, alpha(cx.theme.text, 0.55 * (at * (1.0 - at) * 4.0).min(1.0) * strength));
+            }
+        }
+        let words = text(&edge["label"]);
+        if !words.is_empty() {
+            labels.push((bezier(points, num(&edge["at"], 0.5)), words, from.lerp_to_gamma(to, 0.5), strength));
+        }
+    }
+    // The words of a line sit on a small plate so that a crossing line does not cut them.
+    for (at, words, paint, strength) in labels {
+        let galley = painter.layout_no_wrap(words.clone(), font(10.5), Color32::WHITE);
+        let back = Rect::from_center_size(at, galley.size() + vec2(14.0, 6.0));
+        painter.rect(back, 9.0, alpha(plate, 0.88 * strength), Stroke::new(1.0, alpha(paint, 0.35 * strength)), egui::StrokeKind::Inside);
+        paint_text(&painter, at, Align2::CENTER_CENTER, &words, font(10.5), alpha(cx.theme.soft.lerp_to_gamma(cx.theme.text, 0.5), strength), 0);
+    }
+
+    for b in boxes {
+        let name = text(&b["id"]);
+        let spot = place(b);
+        let paint = color(&b["color"], cx.theme.accent);
+        let lit = hovered.as_ref().is_none_or(|h| *h == name || list(&node["edges"]).iter().any(|e| (e["from"] == h.as_str() && e["to"] == name.as_str()) || (e["to"] == h.as_str() && e["from"] == name.as_str())));
+        let strength = root.ctx().animate_value_with_time(id.with(("box", &name)), if lit { 1.0 } else { 0.45 }, 0.2);
+        let big = b["big"] == true;
+        root.set_opacity(o * strength);
+        let (response, drawn) = cx.bubble(root, id.with(&name), spot, 18.0, Some((paint, if big { 0.3 } else { 0.14 })), o * strength);
+        let s = o * strength;
+        let mark = Rect::from_center_size(pos2(drawn.left() + 14.0 + 17.0, drawn.center().y), vec2(34.0, 34.0));
+        badge(root, mark, &text(&b["icon"]), paint, 11.0);
+        let left = mark.right() + 10.0;
+        let clipped = painter.with_clip_rect(drawn.shrink2(vec2(8.0, 0.0)));
+        let title = paint_text(&clipped, pos2(left, drawn.center().y - 9.0), Align2::LEFT_CENTER, &text(&b["title"]), font(if big { 14.0 } else { 13.0 }), alpha(cx.theme.text, s), 1);
+        if let Some(sign) = b["mark"].as_str() {
+            crate::icons::icon(&clipped, sign, pos2(title.right() + 9.0, title.center().y), 11.0, alpha(cx.theme.soft, s));
+        }
+        clipped.text(pos2(left, drawn.center().y + 9.0), Align2::LEFT_CENTER, text(&b["sub"]), font(11.0), alpha(cx.theme.soft, s));
+        let about = text(&b["about"]);
+        let response = if about.is_empty() { response } else { response.on_hover_text(about) };
+        if response.clicked() && b["on"].is_array() {
+            d.out.push(b["on"].clone());
+        }
+    }
+    root.set_opacity(1.0);
+    root.ctx().request_repaint();
+}
+
+/// A date: a field to type it (YYYY-MM-DD) with a calendar that opens under it.
+/// The open month is kept beside the value, in "<bind>.month"; no key means closed.
+fn date(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, node: &Value) {
+    use chrono::{Datelike, NaiveDate};
+    let key = text(&node["bind"]);
+    let month_key = format!("{key}.month");
+    let tint = color(&node["color"], cx.theme.accent);
+    let o = ui.opacity();
+    let before = d.st.get(&key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mut value = before.clone();
+    let today = chrono::Local::now().date_naive();
+    let chosen = NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d").ok();
+    let open = d.st.get(&month_key).and_then(|v| v.as_str()).and_then(|m| NaiveDate::parse_from_str(&format!("{m}-01"), "%Y-%m-%d").ok());
+
+    ui.spacing_mut().item_spacing.y = 4.0;
+    let title = text(&node["label"]);
+    if !title.is_empty() {
+        label(ui, &title, font(11.5), cx.theme.soft, 0);
+    }
+    let mut toggle = false;
+    let border = if open.is_some() { alpha(tint, 0.8) } else { cx.theme.line };
+    egui::Frame::new().fill(cx.theme.well).stroke(Stroke::new(1.0, border)).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(11, 8)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 36.0).max(40.0);
+            let edit = egui::TextEdit::singleline(&mut value).hint_text(egui::RichText::new("no date").color(cx.theme.faint));
+            ui.add(edit.id_salt(&key).desired_width(width).font(font(13.5)).text_color(cx.theme.text));
+            let (spot, response) = ui.allocate_exact_size(vec2(20.0, 18.0), Sense::click());
+            let paint = if open.is_some() || response.hovered() { tint } else { cx.theme.soft };
+            crate::icons::icon(ui.painter(), "calendar", spot.center(), 15.0, alpha(paint, o));
+            toggle = response.on_hover_text("Pick a day").clicked();
+        });
+    });
+    if toggle {
+        match open {
+            Some(_) => {
+                d.st.remove(&month_key);
+            }
+            None => {
+                d.st.insert(month_key.clone(), chosen.unwrap_or(today).format("%Y-%m").to_string().into());
+            }
+        }
+    }
+    if let Some(first) = open.filter(|_| !toggle) {
+        let mut picked: Option<String> = None;
+        let mut turn = 0;
+        egui::Frame::new().fill(cx.theme.well).stroke(Stroke::new(1.0, cx.theme.line)).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(8, 8)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+            let width = ui.available_width();
+            // The month and the arrows that turn it.
+            let (head, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
+            paint_text(ui.painter(), head.center(), Align2::CENTER_CENTER, &first.format(if width < 200.0 { "%b %Y" } else { "%B %Y" }).to_string(), font(12.5), alpha(cx.theme.text, o), 1);
+            for (side, step) in [(head.left() + 12.0, -1), (head.right() - 12.0, 1)] {
+                let spot = Rect::from_center_size(pos2(side, head.center().y), vec2(24.0, 24.0));
+                let response = ui.interact(spot, ui.id().with((&key, "turn", step)), Sense::click());
+                let paint = if response.hovered() { tint } else { cx.theme.soft };
+                paint_text(ui.painter(), spot.center(), Align2::CENTER_CENTER, if step < 0 { "‹" } else { "›" }, font(17.0), alpha(paint, o), 1);
+                if response.clicked() {
+                    turn = step;
+                }
+            }
+            let cell = vec2((width / 7.0).floor(), 24.0);
+            let (names, _) = ui.allocate_exact_size(vec2(width, 18.0), Sense::hover());
+            for (i, name) in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].iter().enumerate() {
+                paint_text(ui.painter(), pos2(names.left() + cell.x * (i as f32 + 0.5), names.center().y), Align2::CENTER_CENTER, name, font(10.0), alpha(cx.theme.faint, o), 0);
+            }
+            let lead = first.weekday().num_days_from_monday() as i64;
+            let next = if first.month() == 12 { NaiveDate::from_ymd_opt(first.year() + 1, 1, 1) } else { NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1) }.unwrap_or(first);
+            let days = (next - first).num_days();
+            let weeks = ((lead + days) as f32 / 7.0).ceil() as i64;
+            let (grid, _) = ui.allocate_exact_size(vec2(width, cell.y * weeks as f32), Sense::hover());
+            for n in 0..days {
+                let day = first + chrono::Duration::days(n);
+                let slot = lead + n;
+                let spot = Rect::from_min_size(grid.min + vec2(cell.x * (slot % 7) as f32, cell.y * (slot / 7) as f32), cell);
+                let response = ui.interact(spot, ui.id().with((&key, "day", n)), Sense::click());
+                let round = Rect::from_center_size(spot.center(), vec2(cell.x.min(26.0) - 2.0, cell.y - 2.0));
+                let is_chosen = chosen == Some(day);
+                if is_chosen {
+                    ui.painter().rect_filled(round, 8.0, alpha(tint, o));
+                } else if response.hovered() {
+                    ui.painter().rect_filled(round, 8.0, alpha(tint, 0.22 * o));
+                } else if day == today {
+                    ui.painter().rect_stroke(round, 8.0, Stroke::new(1.0, alpha(tint, 0.9 * o)), egui::StrokeKind::Inside);
+                }
+                let paint = if is_chosen { Color32::WHITE } else if slot % 7 >= 5 { cx.theme.soft } else { cx.theme.text };
+                paint_text(ui.painter(), spot.center(), Align2::CENTER_CENTER, &(n + 1).to_string(), font(11.5), alpha(paint, o), if is_chosen || day == today { 1 } else { 0 });
+                if response.clicked() {
+                    picked = Some(day.format("%Y-%m-%d").to_string());
+                }
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if chip(ui, "", "Today", tint, false).clicked() {
+                    picked = Some(today.format("%Y-%m-%d").to_string());
+                }
+                if !before.is_empty() && chip(ui, "", "No date", cx.theme.soft, false).clicked() {
+                    picked = Some(String::new());
+                }
+            });
+        });
+        if let Some(day) = picked {
+            value = day;
+            d.st.remove(&month_key);
+        } else if turn != 0 {
+            let (y, m) = (first.year(), first.month() as i32 + turn);
+            let (y, m) = if m < 1 { (y - 1, 12) } else if m > 12 { (y + 1, 1) } else { (y, m) };
+            d.st.insert(month_key, format!("{y}-{m:02}").into());
+        }
+    }
+    ui.add_space(6.0);
+    if value != before {
+        d.st.insert(key, value.into());
+    }
+}
+
 fn row(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
     let height = num(&node["h"], 44.0);
     let strength = num(&node["selected_alpha"], 1.0);
@@ -529,11 +798,16 @@ fn row(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
         let size = num(&node["size"], 13.5);
         let weight = if node["bold"] == true || solid { 1 } else { 0 };
         let sub = text(&node["sub"]);
-        if sub.is_empty() {
-            paint_text(&clipped, pos2(rect.left() + left, y), Align2::LEFT_CENTER, &text(&node["title"]), font(size), alpha(paint, o), weight);
+        let name = if sub.is_empty() {
+            paint_text(&clipped, pos2(rect.left() + left, y), Align2::LEFT_CENTER, &text(&node["title"]), font(size), alpha(paint, o), weight)
         } else {
-            paint_text(&clipped, pos2(rect.left() + left, rect.top() + height * 0.14), Align2::LEFT_TOP, &text(&node["title"]), font(size), alpha(paint, o), weight);
+            let name = paint_text(&clipped, pos2(rect.left() + left, rect.top() + height * 0.14), Align2::LEFT_TOP, &text(&node["title"]), font(size), alpha(paint, o), weight);
             clipped.text(pos2(rect.left() + left, rect.top() + height * 0.56), Align2::LEFT_TOP, sub, font(size - 2.0), if solid { alpha(paint, o * 0.85) } else { alpha(cx.theme.soft, o) });
+            name
+        };
+        // A small sign right after the title, like the lock of a private repository.
+        if let Some(mark) = node["mark"].as_str() {
+            crate::icons::icon(&clipped, mark, pos2(name.right() + 11.0, name.center().y), 12.0, alpha(color(&node["mark_color"], cx.theme.soft), o));
         }
     });
     if response.clicked() {
@@ -586,7 +860,8 @@ fn grid(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
 /// A large line chart with a scale, date labels and a reading under the pointer.
 fn plot(cx: &mut Cx, ui: &mut Ui, id: Id, node: &Value) {
     let values: Vec<f64> = list(&node["values"]).iter().filter_map(|v| v.as_f64()).collect();
-    if values.len() < 2 {
+    let bars = node["bars"] == true;
+    if values.len() < if bars { 1 } else { 2 } {
         return;
     }
     let tint = color(&node["color"], cx.theme.accent);
@@ -604,13 +879,33 @@ fn plot(cx: &mut Cx, ui: &mut Ui, id: Id, node: &Value) {
     // The script says how much of the line is drawn yet.
     let reveal = num(&node["reveal"], 1.0).clamp(0.0, 1.0);
     let clip = Rect::from_min_max(plot.min - vec2(4.0, 8.0), pos2(plot.left() + plot.width() * reveal + 4.0, plot.bottom() + 2.0));
-    let knots = curve(&ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())), plot, &values, tint, 3.0, o);
-    for i in (0..values.len()).step_by((values.len() / 6).max(1)) {
+    let knots = if bars {
+        // One bar for each value; `slots` keeps room for values that are still to come (the rest of today).
+        let slots = (num(&node["slots"], 0.0) as usize).max(values.len());
+        let step = plot.width() / slots as f32;
+        let painter = ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
+        (0..values.len())
+            .map(|i| {
+                let x = plot.left() + step * (i as f32 + 0.5);
+                let y = plot.bottom() - plot.height() * (values[i] / top) as f32 * 0.94;
+                if values[i] > 0.0 {
+                    let bar = Rect::from_min_max(pos2(x - (step * 0.32).min(11.0), y), pos2(x + (step * 0.32).min(11.0), plot.bottom()));
+                    painter.rect_filled(bar, egui::CornerRadius { nw: 5, ne: 5, sw: 1, se: 1 }, alpha(tint, 0.85 * o));
+                }
+                pos2(x, y)
+            })
+            .collect()
+    } else {
+        curve(&ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())), plot, &values, tint, 3.0, o)
+    };
+    let every = node["every"].as_u64().map(|n| n.max(1) as usize).unwrap_or((values.len() / 6).max(1));
+    for i in (0..values.len()).step_by(every) {
         ui.painter().text(pos2(knots[i].x, plot.bottom() + 8.0), Align2::CENTER_TOP, labels.get(i).map(text).unwrap_or_default(), font(11.0), alpha(cx.theme.soft, o));
     }
     let response = ui.interact(plot, id, Sense::hover());
     if let Some(p) = response.hover_pos() {
-        let i = (((p.x - plot.left()) / plot.width()) * (values.len() - 1) as f32).round().clamp(0.0, (values.len() - 1) as f32) as usize;
+        // The value nearest to the pointer.
+        let i = (0..knots.len()).min_by(|a, b| (knots[*a].x - p.x).abs().total_cmp(&(knots[*b].x - p.x).abs())).unwrap_or(0);
         let k = knots[i];
         ui.painter().line_segment([pos2(k.x, plot.top()), pos2(k.x, plot.bottom())], Stroke::new(1.0, alpha(cx.theme.text, 0.25)));
         ui.painter().circle_filled(k, 7.0, Color32::WHITE);

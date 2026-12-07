@@ -11,7 +11,7 @@ use bevy::prelude::Resource;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-pub const SECTIONS: [&str; 9] = ["overview", "applications", "cards", "compose", "site", "publish", "analytics", "mail", "settings"];
+pub const SECTIONS: [&str; 10] = ["overview", "applications", "cards", "compose", "site", "publish", "analytics", "mail", "flow", "settings"];
 
 /// The Keychain accounts that Settings can fill.
 pub const SECRETS: [&str; 5] = [crate::keychain::ANTHROPIC, crate::keychain::OPENAI, crate::keychain::IMAP, crate::keychain::BUSYBAR, crate::analytics::TOKEN_ACCOUNT];

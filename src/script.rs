@@ -222,7 +222,7 @@ mod tests {
         let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
         assert_eq!(s.origin, "built-in");
         let nav = s.call("nav", ()).unwrap();
-        assert_eq!(nav.as_array().unwrap().len(), 9);
+        assert_eq!(nav.as_array().unwrap().len(), 10);
         for item in nav.as_array().unwrap() {
             let id = text(&item[0]);
             let theme = s.call("theme", (id.clone(), true, to_rune(serde_json::json!({})))).unwrap();
@@ -250,7 +250,7 @@ mod tests {
             "total": 21,
             "next": [{"company": "Nintendo", "role": "Engineer", "next_step": "", "due": "2026-12-12", "stage": "applied", "late": false}],
             "visits": 50, "traffic": [1, 4, 2, 8],
-            "repos": [{"name": "vchudaev_site", "branch": "main", "changed": 0}, {"name": "vchudaev_dashboard", "branch": "main", "changed": 64}],
+            "repos": [{"kind": "site", "public": true, "name": "vchudaev_site", "branch": "main", "changed": 0}, {"kind": "manager", "public": true, "name": "vchudaev_dashboard", "branch": "main", "changed": 64}],
             "repos_ready": true,
         })
     }
@@ -336,7 +336,7 @@ mod tests {
         let row = |n: u32, stage: &str, active: bool, hit: bool| serde_json::json!({"number": n, "company": format!("Co {n}"), "role": "", "location": "Tokyo", "stage": stage, "applied": "2026-12-01", "due": if n == 3 { "2026-12-09" } else { "" }, "late": n == 3, "active": active, "hit": hit});
         let mut data = serde_json::json!({
             "since": 2.0, "ui": {}, "rows": [row(3, "applied", true, true), row(2, "rejected", false, true), row(1, "interview", true, false)],
-            "total": 3, "active": 2, "editing": -1, "detail": 0.0, "stages": ["applied", "interview", "offer"], "history": [],
+            "total": 3, "active": 2, "editing": -1, "detail": 0.0, "stages": ["applied", "interview", "offer"], "history": [], "locations": ["Berlin", "Remote"],
         });
         let tree = screen(&s, "screen_applications", data.clone());
         assert_eq!(text(&tree["subtitle"]), "2 active of 3");
@@ -361,7 +361,9 @@ mod tests {
         data["history"] = serde_json::json!([{"field": "stage", "old": "", "new": "applied", "at": "2026-12-01", "source": "app"}]);
         let tree = screen(&s, "screen_applications", data.clone());
         assert_eq!(tree["nodes"].as_array().unwrap().len(), 2);
-        assert_eq!(find(&tree, "field").len(), 7);
+        assert_eq!(find(&tree, "field").len(), 5);
+        assert_eq!(find(&tree, "date").len(), 2);
+        assert_eq!(find(&tree, "chip").iter().filter(|c| c["on"][0] == "do").count(), 2, "the locations in use are offered");
         let stages = find(&tree, "stage");
         assert_eq!(stages.len(), 3);
         assert_eq!(stages.iter().filter(|c| c["strong"] == true).count(), 1);
@@ -493,12 +495,14 @@ mod tests {
         // Analytics: sums with thousands separators, the chosen line, a reading per day.
         let mut data = serde_json::json!({"since": 0.3, "ui": {"analytics.metric": 2}, "days": [
             {"date": "2026-12-05", "short": "12-05", "visits": 1000, "page_views": 1500, "requests": 20000},
-            {"date": "2026-12-06", "short": "12-06", "visits": 234, "page_views": 300, "requests": 5000}]});
+            {"date": "2026-12-06", "short": "12-06", "visits": 234, "page_views": 300, "requests": 5000}],
+            "hours": [{"hour": "00", "visits": 3, "page_views": 4, "requests": 50}, {"hour": "01", "visits": 7, "page_views": 9, "requests": 80}],
+            "recorded": 2, "fetched_at": "today 20:00", "today": "Monday, December 7", "problems": []});
         let tree = screen(&s, "screen_analytics", data.clone());
-        assert_eq!(find(&tree, "stat").iter().map(|t| text(&t["value"])).collect::<Vec<_>>(), ["1,234", "1,800", "25,000", "234"]);
+        assert_eq!(find(&tree, "stat").iter().map(|t| text(&t["value"])).collect::<Vec<_>>(), ["1,234", "1,800", "25,000", "130"]);
         let plot = find(&tree, "plot")[0].clone();
         assert_eq!(plot["values"], serde_json::json!([20000, 5000]));
-        assert_eq!(text(&plot["tips"][0]), "2026-12-05   20,000");
+        assert_eq!(text(&plot["tips"][0]), "2026-12-05   20,000 requests");
         let reveal = num(&plot["reveal"], 0.0);
         assert!(reveal > 0.1 && reveal < 1.0, "the line is still drawing: {reveal}");
         data["days"] = serde_json::json!([]);
@@ -541,7 +545,7 @@ mod tests {
         assert_eq!(nums(&scene["palette"][0], [0.0; 3]), nums(&look(serde_json::json!({"palette": 2}))["palette"][0], [0.0; 3]));
 
         // The Settings screen itself.
-        let data = |ui: Value| serde_json::json!({"engines": [{"id": "claudeAPI", "name": "Claude API"}, {"id": "claudeCLI", "name": "Claude Code CLI"}], "engine": "claudeCLI", "dark": false, "prefs_file": "/tmp/glass.json", "build": "v0.4.0 · commit abc1234", "update": {"line": "Up to date.", "busy": false, "ready": false}, "mcp": "/Applications/vchudaev Dashboard.app/Contents/MacOS/dashboard --mcp", "repos": [{"kind": "journey", "label": "Journey", "blurb": "Private.", "exists": true}], "stored": {"anthropic": true}, "targets": 0, "bar": {"top": "ALL CLEAR", "bottom": "Active applications: 2", "color": "#40E080"}, "data_dir": "/tmp", "since": 2.0, "ui": ui});
+        let data = |ui: Value| serde_json::json!({"engines": [{"id": "claudeAPI", "name": "Claude API"}, {"id": "claudeCLI", "name": "Claude Code CLI"}], "engine": "claudeCLI", "dark": false, "prefs_file": "/tmp/glass.json", "build": "v0.4.0 · commit abc1234", "update": {"line": "Up to date.", "busy": false, "ready": false}, "mcp": "/Applications/vchudaev Dashboard.app/Contents/MacOS/dashboard --mcp", "repo": "/tmp/repo", "repos": [{"kind": "journey", "public": false, "label": "Journey", "blurb": "Private.", "exists": true}], "stored": {"anthropic": true}, "targets": 0, "bar": {"top": "ALL CLEAR", "bottom": "Active applications: 2", "color": "#40E080"}, "data_dir": "/tmp", "since": 2.0, "ui": ui});
         let tree = s.call("screen_settings", (to_rune(data(serde_json::json!({}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
         assert_eq!(text(&tree["title"]), "Settings");
         let swatches = find(&tree, "swatches");
@@ -552,15 +556,22 @@ mod tests {
         // The other tabs: the app, mail and the Busy Bar, the compose targets.
         let app = s.call("screen_settings", (to_rune(data(serde_json::json!({"settings.tab": 1, "secret.openai": "sk-test"}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
         let secrets: Vec<&Value> = find(&app, "field").into_iter().filter(|f| f["secret"] == true).collect();
-        assert_eq!(secrets.len(), 3, "Anthropic, OpenAI and Cloudflare");
+        assert_eq!(secrets.len(), 2, "Anthropic and OpenAI");
         let saves: Vec<&Value> = find(&app, "button").into_iter().filter(|b| b["on"][0] == "secret.save").collect();
-        assert_eq!(saves.iter().filter(|b| b["enabled"] == true).map(|b| text(&b["on"][1])).collect::<Vec<_>>(), ["openai"], "only a typed secret can be saved");
-        assert!(find(&app, "button").iter().any(|b| b["on"][0] == "mcp.register"));
-        let mail = s.call("screen_settings", (to_rune(data(serde_json::json!({"settings.tab": 2, "cfg.busyBar.connection": "wifi", "bar.status": "Problem: no answer"}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
-        assert!(find(&mail, "field").iter().any(|f| text(&f["bind"]) == "cfg.mail.host"));
+        assert_eq!(saves.iter().map(|b| text(&b["on"][1])).collect::<Vec<_>>(), ["openai"], "only a typed secret can be saved");
+        let links = s.call("screen_settings", (to_rune(data(serde_json::json!({"settings.tab": 2}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
+        assert!(find(&links, "button").iter().any(|b| b["on"][0] == "mcp.register"));
+        assert!(find(&links, "icon").iter().any(|i| i["icon"] == "lock"), "the private repository has a lock");
+        let updates = s.call("screen_settings", (to_rune(data(serde_json::json!({"settings.tab": 6}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
+        assert!(find(&updates, "button").iter().any(|b| b["on"][0] == "update.install" && b["enabled"] == false));
+        assert_eq!(find(&updates, "pill").len(), 7, "the tabs are part of every page");
+        let mail = s.call("screen_settings", (to_rune(data(serde_json::json!({"settings.tab": 4, "cfg.busyBar.connection": "wifi", "bar.status": "Problem: no answer"}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
+        assert!(find(&mail, "field").iter().any(|f| text(&f["bind"]) == "cfg.busyBar.host"));
+        let account = s.call("screen_settings", (to_rune(data(serde_json::json!({"settings.tab": 3}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
+        assert!(find(&account, "field").iter().any(|f| text(&f["bind"]) == "cfg.mail.host"));
         assert!(find(&mail, "chip").iter().any(|c| text(&c["text"]) == "wifi" && c["strong"] == true));
         assert!(find(&mail, "text").iter().any(|t| text(&t["text"]) == "Problem: no answer"));
-        let mut two = data(serde_json::json!({"settings.tab": 3, "targets.open": 1, "cfg.targets.0.name": "Resume", "cfg.targets.1.name": "Story", "cfg.targets.1.repo": "site"}));
+        let mut two = data(serde_json::json!({"settings.tab": 5, "targets.open": 1, "cfg.targets.0.name": "Resume", "cfg.targets.1.name": "Story", "cfg.targets.1.repo": "site"}));
         two["targets"] = 2.into();
         let targets = s.call("screen_settings", (to_rune(two), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
         assert_eq!(find(&targets, "row").len(), 2);
@@ -632,7 +643,7 @@ mod tests {
         let (_, error) = s.watch(3.0).unwrap();
         assert!(error);
         assert_eq!(s.origin, "built-in");
-        assert_eq!(s.call("nav", ()).unwrap().as_array().unwrap().len(), 9);
+        assert_eq!(s.call("nav", ()).unwrap().as_array().unwrap().len(), 10);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

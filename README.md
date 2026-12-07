@@ -42,6 +42,7 @@ Other modes of the same binary:
 | Command | What it does |
 |---|---|
 | `dashboard --mcp` | MCP server over stdio (23 tools) |
+| `dashboard --analytics` | Reads Cloudflare once and prints the days, the hours and the problems |
 | `dashboard --version` | Version and build commit |
 | `GLASS_SNAPSHOT=<dir> dashboard` | Saves a PNG of each section, then quits (the screen must be unlocked and awake) |
 | `GLASS_SECTION=<name>` | Starts on one section, or snapshots only that section |
@@ -58,9 +59,10 @@ Other modes of the same binary:
 | Compose | The AI writes one target file from the cards |
 | Site | Editor for vchudaev.dev: `content.toml`, check and test build |
 | Publish | Commit and push per repo. Each push asks first. A push opens the deploy pipeline. Rebuilds resume PDF and DOCX |
-| Analytics | Visits, page views and requests on vchudaev.dev |
+| Analytics | Visits, page views and requests on vchudaev.dev: per day for 30 days, and today by the hour |
 | Mail | Replies to applications: messages to review, the last check, the history |
-| Settings | Four tabs: Look; App (AI engine, API keys, repositories, MCP, updates); Mail and Bar; Targets |
+| Data flow | The system map: you, the app, the four repositories, GitHub Actions, the Raspberry Pi, Cloudflare. Click a box to open its screen |
+| Settings | Seven tabs under the title: Look, AI, Connections (repositories, MCP, Cloudflare), Mail, Busy Bar, Targets, Updates |
 
 ## How the interface is built
 
@@ -84,7 +86,7 @@ Other modes of the same binary:
 
 ## Settings
 
-The gear at the bottom of the sidebar opens Settings: colour palette (six sets and
+The gear at the bottom of the sidebar opens Settings: colour palette (thirteen sets and
 your own four colours), typeface (SF Pro, Rounded, Compact, New York, Mono), text size
 and weight, glass body, window opacity, frost, motion, soap bubbles, crisp text,
 appearance, and the AI that Compose uses. The look is kept in `glass.json` in the
@@ -142,7 +144,7 @@ The site has no tracker and sets no cookies. Cloudflare serves the site and coun
 
 1. Create an API token in the Cloudflare dashboard: My Profile, API Tokens, Create Token, Create Custom Token.
 2. Give the token two permissions for the zone `vchudaev.dev`: Zone / Zone / Read and Zone / Analytics / Read.
-3. Paste the token in Settings, App, API keys. The app keeps the token in the macOS Keychain.
+3. Paste the token in Settings, Connections, Cloudflare analytics. The app keeps the token in the macOS Keychain.
 
 Cloudflare keeps the data for approximately one month. The app saves the daily totals in the database in the data folder, so the history grows on this Mac.
 A page view is an HTML answer with status 200. Bots that Cloudflare does not block are in the counts.
@@ -163,7 +165,7 @@ Keychain accounts: `anthropic`, `openai`, `imap-password`, `busybar-token`. The 
 
 The app reads the mailbox over IMAP when it starts. It opens the mailbox read-only and changes nothing in it.
 
-1. Open Settings, then the tab "Mail and Bar".
+1. Open Settings, then the tab "Mail".
 2. Type the account (login email). Mail for `contact@vchudaev.dev` runs on Google Workspace, host `imap.gmail.com`.
 3. Make a Google app password and save it to the Keychain there.
 4. Turn on "Check mail".
@@ -178,11 +180,11 @@ The app sends a two-line status to the Busy Bar display through its HTTP API (US
 
 When the app runs from `/Applications`, an update builds the new version in the repo and then replaces the installed copy.
 
-The app compares its build commit with the app repo when it starts. When the remote has new commits, Settings, App, Updates offers "Update and restart": `git pull --ff-only`, `scripts/build_app.sh`, `scripts/install.sh`, restart. This needs a git remote for this repo.
+The app compares its build commit with the app repo when it starts. When the remote has new commits, Settings, Updates offers "Update and restart": `git pull --ff-only`, `scripts/build_app.sh`, `scripts/install.sh`, restart. This needs a git remote for this repo.
 
 ## MCP
 
-Settings, App, Claude (MCP), shows the command, and "Register in Claude Code" registers the binary that runs:
+Settings, Connections, Claude (MCP), shows the command, and "Register in Claude Code" registers the binary that runs:
 
 ```bash
 claude mcp add --scope user vchudaev-dashboard -- /path/to/dashboard --mcp

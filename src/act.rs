@@ -16,6 +16,9 @@ pub fn open_application(dash: &mut Dash, row: crate::model::JobApplication) {
     for (key, value) in [("company", &row.company), ("role", &row.role), ("location", &row.location), ("stage", &row.stage), ("applied", &row.applied), ("due", &row.due), ("next_step", &row.next_step), ("notes", &row.notes)] {
         dash.ui.insert(format!("app.{key}"), value.clone().into());
     }
+    for key in ["app.location.typed", "app.applied.month", "app.due.month"] {
+        dash.ui.remove(key);
+    }
     dash.apps.draft = Some(row);
 }
 
@@ -70,6 +73,14 @@ pub fn run(dash: &mut Dash, action: &Value) {
         }
         "unset" => {
             dash.ui.remove(&arg(action, 1));
+        }
+        // Moves what is typed under one key to another: ["take", from, to].
+        "take" => {
+            let typed = dash.text(&arg(action, 1)).trim().to_string();
+            dash.ui.remove(&arg(action, 1));
+            if !typed.is_empty() {
+                dash.ui.insert(arg(action, 2), typed.into());
+            }
         }
         "toast" => dash.toast(arg(action, 1), action[2] == true),
         // The look goes back to what the script gives when nobody chose anything.
@@ -222,6 +233,8 @@ pub fn run(dash: &mut Dash, action: &Value) {
             let Some(mut draft) = dash.apps.draft.take() else { return };
             draft.company = dash.text("app.company");
             draft.role = dash.text("app.role");
+            // A location that is still being typed counts too.
+            run(dash, &serde_json::json!(["take", "app.location.typed", "app.location"]));
             draft.location = dash.text("app.location");
             draft.stage = dash.text("app.stage");
             draft.applied = dash.text("app.applied");

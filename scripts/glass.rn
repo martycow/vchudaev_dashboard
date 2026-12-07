@@ -21,6 +21,7 @@ pub fn nav() {
         ["publish", "Publish", "arrow-up", [0.24, 0.80, 0.42]],
         ["analytics", "Analytics", "chart", [0.42, 0.40, 0.98]],
         ["mail", "Mail", "envelope", [0.10, 0.68, 0.92]],
+        ["flow", "Data flow", "flow", [0.95, 0.42, 0.72]],
         // "foot" pins an item to the bottom of the sidebar.
         ["settings", "Settings", "gear", [0.45, 0.50, 0.62], "foot"],
     ]
@@ -48,6 +49,13 @@ pub fn palettes() {
         #{ name: "Forest", clouds: [[0.36, 0.70, 0.46], [0.27, 0.72, 0.50], [0.45, 0.65, 0.44], [0.17, 0.75, 0.52]] },
         #{ name: "Candy", clouds: [[0.92, 0.95, 0.70], [0.78, 0.90, 0.70], [0.54, 0.90, 0.66], [0.13, 0.95, 0.66]] },
         #{ name: "Graphite", clouds: [[0.62, 0.14, 0.52], [0.58, 0.10, 0.42], [0.66, 0.16, 0.60], [0.60, 0.08, 0.48]] },
+        #{ name: "Lavender", clouds: [[0.74, 0.70, 0.70], [0.68, 0.72, 0.66], [0.82, 0.62, 0.72], [0.60, 0.70, 0.70]] },
+        #{ name: "Peach", clouds: [[0.04, 0.92, 0.72], [0.09, 0.95, 0.68], [0.97, 0.80, 0.74], [0.13, 0.90, 0.72]] },
+        #{ name: "Mint", clouds: [[0.44, 0.62, 0.62], [0.40, 0.58, 0.68], [0.50, 0.66, 0.58], [0.33, 0.55, 0.66]] },
+        #{ name: "Ember", clouds: [[0.99, 0.88, 0.50], [0.04, 0.92, 0.52], [0.93, 0.70, 0.42], [0.08, 0.95, 0.56]] },
+        #{ name: "Lagoon", clouds: [[0.50, 0.85, 0.50], [0.56, 0.90, 0.56], [0.44, 0.75, 0.52], [0.16, 0.85, 0.62]] },
+        #{ name: "Orchid", clouds: [[0.83, 0.75, 0.60], [0.90, 0.80, 0.62], [0.75, 0.70, 0.58], [0.58, 0.80, 0.62]] },
+        #{ name: "Midnight", clouds: [[0.64, 0.70, 0.34], [0.70, 0.62, 0.38], [0.58, 0.72, 0.30], [0.76, 0.55, 0.36]] },
         #{ name: "Custom", clouds: [[0.62, 0.92, 0.58], [0.87, 0.92, 0.58], [0.12, 0.92, 0.58], [0.37, 0.92, 0.58]] },
     ]
 }
@@ -195,6 +203,10 @@ pub fn layout(section, w, h, detail) {
             out["repo.3"] = [x + half + gap, y + top + gap, half, ch - top - gap];
         }
         "settings" => {
+            // The tabs sit right under the title; the panels start below them.
+            out["tabs"] = [x, y, cw, 40.0];
+            let y = y + 40.0 + gap;
+            let ch = ch - 40.0 - gap;
             // Two rows of two: the app and the text on top, colours and glass below.
             let half = (cw - gap) / 2.0;
             let top = clamp(ch * 0.44, 290.0, 330.0);
@@ -215,9 +227,15 @@ pub fn layout(section, w, h, detail) {
             out["box"] = [x + cw - right, y, right, top];
             out["log"] = [x + cw - right, y + top + gap, right, ch - top - gap];
         }
+        "flow" => {
+            out["map"] = [x, y, cw, ch];
+        }
         "analytics" => {
             row(out, "stat", x, y, cw, 150.0, 4, gap);
-            out["chart"] = [x, y + 150.0 + gap, cw, ch - 150.0 - gap];
+            // The days at the left, today by the hour at the right.
+            let right = clamp(cw * 0.38, 340.0, 460.0);
+            out["chart"] = [x, y + 150.0 + gap, cw - right - gap, ch - 150.0 - gap];
+            out["today"] = [x + cw - right, y + 150.0 + gap, right, ch - 150.0 - gap];
         }
         _ => {}
     }
@@ -314,6 +332,16 @@ pub fn stage(name) {
     }
 }
 
+// The icon of each of the four repositories. A private one also gets a lock beside its name.
+pub fn repo_icon(kind) {
+    match kind {
+        "journey" => "book",
+        "resume" => "doc",
+        "site" => "globe",
+        _ => "sliders",
+    }
+}
+
 // The label, icon and colour of a fact card type.
 pub fn card_kind(kind) {
     match kind {
@@ -390,6 +418,11 @@ fn caption(s) {
     #{ kind: "text", text: s, tone: "soft", size: 11.5 }
 }
 
+// A quiet note that may take several lines.
+fn note(s) {
+    #{ kind: "text", text: s, tone: "soft", size: 11.5, wrap: true }
+}
+
 fn space(size) {
     #{ kind: "space", size: size }
 }
@@ -422,6 +455,8 @@ enum Item {
     Chart { values, color },
     // A quiet line of text.
     Text(words),
+    // A repository: its own icon, a lock when it is private.
+    Repo { title, sub, right, icon, private, color },
 }
 
 impl Item {
@@ -443,6 +478,17 @@ impl Item {
             },
             Item::Chart { values, color } => #{ kind: "chart", values: values, color: color, on: on },
             Item::Text(words) => soft(words),
+            Item::Repo { title, sub, right, icon, private, color } => #{
+                kind: "row",
+                h: 46.0,
+                lead: #{ kind: "icon", icon: icon, color: color },
+                title: title,
+                mark: if private { "lock" } else { () },
+                sub: sub,
+                right: right,
+                right_color: color,
+                on: on,
+            },
         }
     }
 }
@@ -566,12 +612,12 @@ pub fn overview(data, w, h) {
     if !data.repos_ready {
         repos.add(Item::Text("Reading git…"));
     }
-    repos.extend(data.repos.iter().map(|r| Item::Row {
+    repos.extend(data.repos.iter().map(|r| Item::Repo {
         title: r.name,
-        sub: r.branch,
+        sub: if r.public { `${r.branch}, public` } else { `${r.branch}, private` },
         right: if r.changed == 0 { "clean" } else { `${r.changed} changed` },
-        stage: "",
-        mark: "dot",
+        icon: repo_icon(r.kind),
+        private: !r.public,
         color: if r.changed == 0 { tone::green() } else { tone::amber() },
     }));
     nodes.push(repos.build(slots));
@@ -655,6 +701,18 @@ fn application_editor(data, rect, blue) {
             history.push(#{ kind: "text", text: `${change.at} · ${change.source}`, size: 10.5, tone: "faint" });
         }
     }
+    // The location is a tag: one of those already in use, or a new one typed here.
+    let place = held(ui, "app.location", "").trim();
+    let location = [caption("Location")];
+    if place != "" {
+        location.push(#{ kind: "hbox", h: 30.0, items: [#{ kind: "chip", icon: "globe", text: place, color: blue, strong: true }, #{ kind: "chip", icon: "cross", text: "Change", color: tone::grey(), on: ["set", "app.location", ""] }] });
+    } else {
+        location.push(#{ kind: "field", label: "", bind: "app.location.typed", hint: "a new one, or pick below", original: "", commit: ["take", "app.location.typed", "app.location"] });
+        if data.locations.len() > 0 {
+            location.push(#{ kind: "hbox", wrap: true, items: data.locations.iter().map(|l| #{ kind: "chip", text: l, color: blue, on: ["do", [["set", "app.location", l], ["unset", "app.location.typed"]]] }).collect::<Vec>() });
+        }
+    }
+    location.push(space(6.0));
     #{
         kind: "panel",
         key: "editor",
@@ -673,11 +731,11 @@ fn application_editor(data, rect, blue) {
                 items: [
                     field("Company", "app.company"),
                     field("Role", "app.role"),
-                    field("Location", "app.location"),
+                    location,
                     caption("Stage"),
                     #{ kind: "hbox", wrap: true, items: stages },
                     space(6.0),
-                    #{ kind: "columns", items: [field("Applied", "app.applied"), field("Due", "app.due")] },
+                    #{ kind: "columns", items: [#{ kind: "date", label: "Applied", bind: "app.applied", color: blue }, #{ kind: "date", label: "Due", bind: "app.due", color: blue }] },
                     field("Next step", "app.next_step"),
                     #{ kind: "field", label: "Notes", bind: "app.notes", rows: 4 },
                     space(4.0),
@@ -1139,9 +1197,10 @@ fn repo_panel(data, ui, repo, green) {
     let clean = repo.changed.is_empty();
     let head = #{
         kind: "head",
-        icon: if clean { "seal" } else { "box" },
+        icon: repo_icon(repo.kind),
         color: if clean { green } else { tone::amber() },
         title: repo.name,
+        mark: if repo.public { () } else { "lock" },
         sub: if repo.exists { `${repo.branch}   ↑${repo.ahead} ↓${repo.behind}` } else { "not a git repository" },
         chip: if repo.public { #{ icon: "eye", text: "Public", color: tone::amber() } } else { #{ icon: "lock", text: "Private" } },
     };
@@ -1216,51 +1275,116 @@ fn group(n) {
     out
 }
 
-// `data`: days: [date, short, visits, page_views, requests]..., oldest first.
+// What each number counts, in plain words. `key` is the field of a day or an hour.
+fn metrics() {
+    [
+        #{ key: "visits", name: "Visits", icon: "walk", color: accent_of("analytics"), about: "A visit: someone comes to the site from somewhere else (a search, a link, a typed address). The pages they open after that belong to the same visit." },
+        #{ key: "page_views", name: "Page views", icon: "eye", color: tone::teal(), about: "A page view: one page of the site that was opened. One visit can be several page views." },
+        #{ key: "requests", name: "Requests", icon: "bolt", color: [1.0, 0.33, 0.58], about: "A request: every file the server was asked for. Pages, pictures, scripts and fonts, and bots and scanners too. Mostly technical noise." },
+    ]
+}
+
+// `data`: days: [date, short, visits, page_views, requests]... (the last 30, oldest first),
+// hours: [hour ("09"), visits, page_views, requests]... (today from 00 to now, this Mac's time),
+// recorded (days in the history), fetched_at, today (the date in words).
+// A click on a tile, or the switch above the chart, picks what both charts show.
 pub fn screen_analytics(data, w, h) {
     let slots = layout("analytics", w, h, 0.0);
-    let indigo = accent_of("analytics");
+    let all = metrics();
     let days = data.days;
-    let sum = |pick| days.iter().fold(0, |total, day| total + pick(day));
-    let today = if days.is_empty() { 0 } else { days[days.len() - 1].visits };
-    let tiles = [
-        ["Visits", sum(|d| d.visits), "walk", indigo],
-        ["Page views", sum(|d| d.page_views), "eye", tone::teal()],
-        ["Requests", sum(|d| d.requests), "bolt", [1.0, 0.33, 0.58]],
-        ["Visits today", today, "sun", tone::orange()],
-    ];
+    let hours = data.hours;
+    let chosen = held(data.ui, "analytics.metric", 0);
+    let chosen = if chosen < 0 || chosen >= all.len() { 0 } else { chosen };
+    let metric = all[chosen];
+    let key = metric.key;
+    let span = if days.len() >= 28 { "per month (the last 30 days)" } else { `in the ${days.len()} days on record` };
+
     let nodes = [];
     let i = 0;
-    for t in tiles {
-        nodes.push(#{ kind: "stat", rect: slots[`stat.${i}`], label: t[0], value: group(t[1]), icon: t[2], color: t[3] });
+    for m in all {
+        let k = m.key;
+        nodes.push(#{
+            kind: "stat",
+            rect: slots[`stat.${i}`],
+            label: m.name,
+            note: span,
+            value: group(days.iter().fold(0, |total, day| total + day[k])),
+            icon: m.icon,
+            color: m.color,
+            hint: m.about,
+            selected: i == chosen,
+            on: ["set", "analytics.metric", i],
+        });
         i += 1;
     }
+    let today = hours.iter().fold(0, |total, hour| total + hour[key]);
+    nodes.push(#{ kind: "stat", rect: slots["stat.3"], label: `${metric.name} today`, note: "since midnight", value: group(today), icon: "sun", color: tone::orange() });
 
-    // The switch in the header picks the line.
-    let pick = match held(data.ui, "analytics.metric", 0) {
-        0 => |d| d.visits,
-        1 => |d| d.page_views,
-        _ => |d| d.requests,
-    };
-    let chart = if days.len() < 2 {
-        #{ kind: "empty", title: "No data yet", text: "The app reads the counters from Cloudflare when a token is in the Keychain (account cloudflare-analytics)." }
+    let daily = if days.len() < 2 {
+        #{ kind: "empty", title: "No data yet", text: "The app reads the counters from Cloudflare when a token is in the Keychain. Add it in Settings, Connections." }
     } else {
         #{
             kind: "plot",
-            values: days.iter().map(|d| pick(d)).collect::<Vec>(),
+            values: days.iter().map(|d| d[key]).collect::<Vec>(),
             labels: days.iter().map(|d| d.short).collect::<Vec>(),
-            tips: days.iter().map(|d| `${d.date}   ${group(pick(d))}`).collect::<Vec>(),
-            color: indigo,
+            tips: days.iter().map(|d| `${d.date}   ${group(d[key])} ${metric.name.to_lowercase()}`).collect::<Vec>(),
+            color: metric.color,
             // The line draws itself from the left when the screen opens.
             reveal: ease_out(data.since / 0.9),
         }
     };
-    nodes.push(#{ kind: "panel", key: "chart", rect: slots["chart"], pad: 22.0, items: [#{ kind: "title", icon: "chart", text: "Daily", color: indigo }, chart] });
+    let range = if days.is_empty() { "" } else { `${days[0].date} to ${days[days.len() - 1].date}` };
+    nodes.push(#{
+        kind: "panel",
+        key: "chart",
+        rect: slots["chart"],
+        pad: 22.0,
+        items: [
+            #{
+                kind: "hbox",
+                h: 36.0,
+                items: [#{ kind: "text", text: `${metric.name} per day`, weight: 1, size: 14.5 }, caption(range)],
+                right: [#{ kind: "segments", bind: "analytics.metric", options: all.iter().map(|m| m.name).collect::<Vec>(), color: metric.color }],
+            },
+            #{ kind: "text", text: metric.about, wrap: true, size: 12.0, tone: "soft" },
+            space(6.0),
+            daily,
+        ],
+    });
+
+    let hourly = if hours.is_empty() {
+        #{ kind: "empty", title: "Nothing read today", text: "The hours show up after the next read from Cloudflare." }
+    } else {
+        #{
+            kind: "plot",
+            bars: true,
+            // Room for the whole day, so the bars keep their place as the day goes on.
+            slots: 24,
+            every: 3,
+            values: hours.iter().map(|x| x[key]).collect::<Vec>(),
+            labels: hours.iter().map(|x| x.hour).collect::<Vec>(),
+            tips: hours.iter().map(|x| `${x.hour}:00 to ${x.hour}:59   ${group(x[key])} ${metric.name.to_lowercase()}`).collect::<Vec>(),
+            color: tone::orange(),
+            reveal: ease_out(data.since / 0.9),
+        }
+    };
+    nodes.push(#{
+        kind: "panel",
+        key: "today",
+        rect: slots["today"],
+        pad: 22.0,
+        items: [
+            #{ kind: "hbox", h: 36.0, items: [#{ kind: "text", text: `${metric.name} today, by the hour`, weight: 1, size: 14.5 }], right: [caption(`${group(today)} so far`)] },
+            #{ kind: "text", text: `${data.today}, in this Mac's time. Read from Cloudflare at ${if data.fetched_at == "" { "no time yet" } else { data.fetched_at }}.`, wrap: true, size: 12.0, tone: "soft" },
+            space(6.0),
+            hourly,
+        ],
+    });
 
     #{
         title: "Analytics",
-        subtitle: `vchudaev.dev traffic from Cloudflare, ${days.len()} days on record`,
-        tools: [#{ kind: "segments", bind: "analytics.metric", options: ["Visits", "Page views", "Requests"], color: indigo }],
+        subtitle: `vchudaev.dev traffic from Cloudflare, ${data.recorded} days on record`,
+        tools: [button("reload", "Read again", ["reload"])],
         nodes: nodes,
     }
 }
@@ -1273,29 +1397,39 @@ fn slider(label, key, otherwise, color) {
 
 // ---- Settings -------------------------------------------------------------------------------
 
-// The tabs of Settings. The chosen one is data.ui["settings.tab"].
+// The tabs of Settings, under the title: [name, icon]. The chosen one is data.ui["settings.tab"].
 fn settings_tabs() {
-    ["Look", "App", "Mail and Bar", "Targets"]
+    [["Look", "sparkles"], ["AI", "cpu"], ["Connections", "box"], ["Mail", "envelope"], ["Busy Bar", "laptop"], ["Targets", "wand"], ["Updates", "reload"]]
 }
 
 // `data`: engines: [id, name]..., engine (the id in use), dark, prefs_file, build, update
-// (line, busy, ready), mcp, repos: [kind, label, blurb, exists]..., stored (Keychain account
-// to true or false), targets (how many), bar (top, bottom, color), data_dir.
+// (line, busy, ready), mcp, repo, repos: [kind, public, label, blurb, exists]..., stored
+// (Keychain account to true or false), targets (how many), bar (top, bottom, color), data_dir.
 // The look is kept in data.ui under "prefs.*"; the settings of the app under "cfg.*".
 pub fn screen_settings(data, w, h) {
     let slots = layout("settings", w, h, 0.0);
     let tab = held(data.ui, "settings.tab", 0);
     let page = match tab {
-        1 => settings_app(data, slots),
-        2 => settings_mail(data, slots),
-        3 => settings_targets(data, slots),
+        1 => settings_ai(data, slots),
+        2 => settings_connections(data, slots),
+        3 => settings_mail(data, slots),
+        4 => settings_bar(data, slots),
+        5 => settings_targets(data, slots),
+        6 => settings_updates(data, slots),
         _ => settings_look(data, slots),
     };
-    let tools = [#{ kind: "segments", bind: "settings.tab", options: settings_tabs(), color: tone::blue() }];
-    for tool in page.tools {
-        tools.push(tool);
+    let grey = tone::blue();
+    let pills = [];
+    let i = 0;
+    for t in settings_tabs() {
+        pills.push(#{ kind: "pill", key: t[0], icon: t[1], text: t[0], color: grey, selected: i == tab, on: ["set", "settings.tab", i] });
+        i += 1;
     }
-    #{ title: "Settings", subtitle: page.subtitle, tools: tools, nodes: page.nodes }
+    let nodes = [#{ kind: "plain", key: "tabs", rect: slots["tabs"], items: [#{ kind: "hscroll", items: pills }] }];
+    for node in page.nodes {
+        nodes.push(node);
+    }
+    #{ title: "Settings", subtitle: page.subtitle, tools: page.tools, nodes: nodes }
 }
 
 // A field for one value of settings.json.
@@ -1305,10 +1439,21 @@ fn cfg(label, path) {
 
 // A switch for one value of settings.json, with a quiet note beside its name.
 fn switch(label, note, path, color) {
-    #{ kind: "hbox", items: [text(label), caption(note)], right: [#{ kind: "toggle", bind: `cfg.${path}`, color: color }] }
+    #{ kind: "hbox", h: 34.0, items: [text(label), caption(note)], right: [#{ kind: "toggle", bind: `cfg.${path}`, color: color }] }
 }
 
-// A secret: typed here, kept in the macOS Keychain, never shown again.
+// A quiet button for an action beside a value.
+fn small(icon, word, on) {
+    #{ kind: "button", small: true, icon: icon, text: word, on: on }
+}
+
+// The space between two groups inside one panel.
+fn gap() {
+    space(14.0)
+}
+
+// A secret: typed here, kept in the macOS Keychain, never shown again. The Save button
+// shows up only when something is typed.
 fn secret(data, label, account, color) {
     let stored = held(data.stored, account, false);
     // Until the Keychain has answered, nothing is claimed about it.
@@ -1320,15 +1465,15 @@ fn secret(data, label, account, color) {
         #{ kind: "chip", icon: "cross", text: "Not set", color: tone::amber() }
     };
     let typed = held(data.ui, `secret.${account}`, "").trim() != "";
-    [
-        #{ kind: "field", label: label, bind: `secret.${account}`, secret: true, hint: if stored { "saved in the Keychain, type to replace" } else { "paste it here" } },
-        #{
-            kind: "hbox",
-            items: [mark],
-            right: [#{ kind: "button", id: `save-${account}`, icon: "save", text: "Save to Keychain", color: color, enabled: typed, on: ["secret.save", account] }],
-        },
-        space(6.0),
-    ]
+    let out = [
+        #{ kind: "hbox", h: 28.0, items: [#{ kind: "text", text: label, size: 13.0 }], right: [mark] },
+        #{ kind: "field", label: "", bind: `secret.${account}`, secret: true, hint: if stored { "type a new one to replace it" } else { "paste it here" } },
+    ];
+    if typed {
+        out.push(#{ kind: "hbox", h: 36.0, items: [caption("It goes to the Keychain and leaves this field.")], right: [#{ kind: "button", id: `save-${account}`, icon: "save", text: "Save to Keychain", color: color, on: ["secret.save", account] }] });
+    }
+    out.push(space(8.0));
+    out
 }
 
 // A row of chips that picks one word for a value of settings.json.
@@ -1340,13 +1485,11 @@ fn choice(ui, path, options, color) {
 // A line that a slow job left behind (a test, a sync), or nothing.
 fn status_line(ui, key) {
     let line = held(ui, key, "");
-    if line == "" { [] } else { [#{ kind: "well", items: [#{ kind: "text", text: line, wrap: true, size: 12.5, tone: if line.starts_with("Problem") { tone::red() } else { "soft" } }] }] }
+    if line == "" { [] } else { [space(6.0), #{ kind: "well", items: [#{ kind: "text", text: line, wrap: true, size: 12.5, tone: if line.starts_with("Problem") { tone::red() } else { "soft" } }] }] }
 }
 
-fn settings_app(data, slots) {
-    let ui = data.ui;
+fn settings_ai(data, slots) {
     let blue = tone::blue();
-    let violet = accent_of("cards");
     let engines = data.engines.iter().map(|e| #{
         kind: "row",
         key: e.id,
@@ -1358,81 +1501,99 @@ fn settings_app(data, slots) {
         on: ["settings.engine", e.id],
     }).collect::<Vec>();
 
-
-    let repos = [];
-    for repo in data.repos {
-        repos.push(#{ kind: "hbox", items: [#{ kind: "text", text: repo.label, weight: 1 }, caption(repo.blurb)], right: [if repo.exists { #{ kind: "chip", icon: "check", text: "git", color: tone::green() } } else { #{ kind: "chip", icon: "cross", text: "no git here", color: tone::red() } }] });
-        repos.push(cfg("", `${repo.kind}Repo`));
-    }
-
     #{
-        subtitle: "How the app works: the AI, the repositories, Claude Code, updates. Every change is saved at once.",
+        subtitle: "Which AI writes in Compose, and its keys. Every change is saved at once.",
         tools: [],
         nodes: [
             #{
                 kind: "panel",
                 key: "ai",
-                rect: slots["app"],
+                rect: slots["left"],
                 items: [#{
                     kind: "scroll",
                     items: [
                         #{ kind: "title", icon: "cpu", text: "AI engine", color: blue, note: "Compose writes with" },
                         engines,
-                        space(6.0),
+                        gap(),
+                        #{ kind: "title", icon: "sliders", text: "Models", color: blue },
                         #{ kind: "columns", items: [cfg("Claude model", "claudeModel"), cfg("Claude effort", "claudeEffort")] },
                         #{ kind: "columns", items: [cfg("OpenAI model", "openAIModel"), cfg("Claude Code CLI model", "cliModel")] },
-                        #{ kind: "field", label: "Style guide (goes into every prompt)", bind: "cfg.styleGuide", rows: 5 },
+                        gap(),
+                        #{ kind: "title", icon: "note", text: "Style guide", color: blue, note: "goes into every prompt" },
+                        #{ kind: "field", label: "", bind: "cfg.styleGuide", rows: 6 },
                     ],
                 }],
             },
             #{
                 kind: "panel",
                 key: "keys",
-                rect: slots["text"],
+                rect: slots["right"],
                 items: [#{
                     kind: "scroll",
                     items: [
-                        #{ kind: "title", icon: "lock", text: "API keys", color: tone::orange(), note: "macOS Keychain" },
+                        #{ kind: "title", icon: "lock", text: "API keys", color: tone::orange(), note: "kept in the macOS Keychain" },
                         secret(data, "Anthropic API key", "anthropic", tone::orange()),
                         secret(data, "OpenAI API key", "openai", tone::orange()),
-                        secret(data, "Cloudflare token (Analytics: Zone Read, Analytics Read)", "cloudflare-analytics-token", tone::orange()),
-                        #{ kind: "columns", items: [cfg("Analytics domain", "analytics.domain"), cfg("Days to read", "analytics.rangeDays")] },
-                        switch("Read analytics", "from Cloudflare, at start", "analytics.enabled", tone::orange()),
+                        caption("Claude Code CLI needs no key here: it uses its own sign-in."),
                     ],
                 }],
             },
+        ],
+    }
+}
+
+fn settings_connections(data, slots) {
+    let green = accent_of("publish");
+    let violet = accent_of("cards");
+    let repos = [];
+    for repo in data.repos {
+        let name = [#{ kind: "icon", icon: repo_icon(repo.kind), color: green }, #{ kind: "text", text: repo.label, weight: 1 }];
+        if !repo.public {
+            name.push(#{ kind: "icon", icon: "lock", size: 12.0 });
+        }
+        name.push(caption(repo.blurb));
+        repos.push(#{ kind: "hbox", h: 30.0, items: name, right: [if repo.exists { #{ kind: "chip", icon: "check", text: "git", color: tone::green() } } else { #{ kind: "chip", icon: "cross", text: "no git here", color: tone::red() } }] });
+        repos.push(cfg("", `${repo.kind}Repo`));
+        repos.push(space(8.0));
+    }
+    #{
+        subtitle: "What the app is connected to: the four repositories, Claude Code and Cloudflare.",
+        tools: [],
+        nodes: [
             #{
                 kind: "panel",
                 key: "repos",
-                rect: slots["colours"],
+                rect: slots["left"],
                 items: [#{
                     kind: "scroll",
                     items: [
-                        #{ kind: "title", icon: "box", text: "Repositories", color: accent_of("publish"), note: "folders on this Mac" },
+                        #{ kind: "title", icon: "box", text: "Repositories", color: green, note: "folders on this Mac" },
+                        space(4.0),
                         repos,
-                        #{ kind: "columns", items: [cfg("Fact cards folder (in Journey)", "factsSubpath"), cfg("Applications file (in Journey)", "applicationsSubpath")] },
-                        caption(`Settings and database: ${data.data_dir}`),
+                        gap(),
+                        #{ kind: "title", icon: "stack", text: "Inside Journey", color: green },
+                        #{ kind: "columns", items: [cfg("Fact cards folder", "factsSubpath"), cfg("Applications file", "applicationsSubpath")] },
                     ],
                 }],
             },
             #{
                 kind: "panel",
                 key: "claude",
-                rect: slots["glass"],
+                rect: slots["right"],
                 items: [#{
                     kind: "scroll",
                     items: [
-                        #{ kind: "title", icon: "wand", text: "Claude (MCP)", color: violet },
-                        #{ kind: "hbox", items: [text("MCP server"), caption("this app, with --mcp")], right: [button("plus", "Register in Claude Code", ["mcp.register"])] },
-                        #{ kind: "well", text: data.mcp },
-                        space(12.0),
-                        #{ kind: "title", icon: "reload", text: "Updates", color: tone::teal(), note: data.build },
-                        switch("Check at start", "looks at the app's own repository", "update.checkOnStart", tone::teal()),
-                        switch("Install without asking", "pull, build, restart", "update.autoInstall", tone::teal()),
-                        #{ kind: "hbox", items: [text(data.update.line)], right: [
-                            #{ kind: "button", icon: "bolt", text: "Update and restart", color: tone::teal(), on: ["update.install"], enabled: data.update.ready && !data.update.busy },
-                            #{ kind: "button", icon: "search", text: "Check", on: ["update.check"], enabled: !data.update.busy },
-                        ] },
+                        #{ kind: "title", icon: "wand", text: "Claude (MCP)", color: violet, note: "this app, started with --mcp" },
+                        #{ kind: "well", items: [#{ kind: "text", text: data.mcp, mono: true, size: 11.0 }] },
+                        space(6.0),
+                        note("Register it once, and Claude Code can read and edit the portfolio with the tools of this app."),
+                        space(4.0),
+                        #{ kind: "hbox", h: 36.0, items: [], right: [#{ kind: "button", icon: "plus", text: "Register in Claude Code", color: violet, on: ["mcp.register"] }] },
+                        gap(),
+                        #{ kind: "title", icon: "chart", text: "Cloudflare analytics", color: accent_of("analytics"), note: "the Analytics screen reads from it" },
+                        switch("Read analytics", "when the app starts", "analytics.enabled", accent_of("analytics")),
+                        #{ kind: "columns", items: [cfg("Domain", "analytics.domain"), cfg("Days to read, 30 at most", "analytics.rangeDays")] },
+                        secret(data, "API token (Zone: Read, Analytics: Read)", "cloudflare-analytics-token", accent_of("analytics")),
                     ],
                 }],
             },
@@ -1443,10 +1604,9 @@ fn settings_app(data, slots) {
 fn settings_mail(data, slots) {
     let ui = data.ui;
     let sky = accent_of("mail");
-    let orange = tone::orange();
     #{
-        subtitle: "Mail turns replies into application stages. The Busy Bar shows the job search on your desk.",
-        tools: [],
+        subtitle: "Mail turns replies into application stages. The mailbox is opened read-only.",
+        tools: [button("envelope", "Open Mail", ["go", "mail"])],
         nodes: [
             #{
                 kind: "panel",
@@ -1455,47 +1615,126 @@ fn settings_mail(data, slots) {
                 items: [#{
                     kind: "scroll",
                     items: [
-                        #{ kind: "title", icon: "envelope", text: "Mail", color: sky, note: "IMAP, read-only" },
+                        #{ kind: "title", icon: "envelope", text: "Mail check", color: sky, note: "IMAP, read-only" },
                         switch("Check mail", "nothing in the mailbox is changed", "mail.enabled", sky),
                         switch("Check when the app starts", "", "mail.checkOnStart", sky),
                         switch("Apply clear matches at once", "the rest waits on the Mail screen", "mail.autoApply", sky),
-                        space(4.0),
-                        cfg("Account (the login of the real mailbox, not an alias)", "mail.user"),
-                        #{ kind: "columns", items: [cfg("IMAP host", "mail.host"), cfg("Port", "mail.port")] },
+                        gap(),
+                        #{ kind: "title", icon: "search", text: "What to read", color: sky },
                         #{ kind: "columns", items: [cfg("Mailbox", "mail.mailbox"), cfg("Look back, days", "mail.lookbackDays")] },
                         cfg("Only mail sent to (empty: all mail)", "mail.recipient"),
-                        secret(data, "Password (Google: an app password, 16 letters)", "imap-password", sky),
-                        #{ kind: "hbox", items: [button("bolt", "Test the connection", ["mail.test"])], right: [button("envelope", "Open Mail", ["go", "mail"])] },
-                        status_line(ui, "mail.status"),
                         caption("The rules that read a message are in scripts/mail_rules.rn."),
                     ],
                 }],
             },
             #{
                 kind: "panel",
-                key: "bar",
+                key: "account",
                 rect: slots["right"],
                 items: [#{
                     kind: "scroll",
                     items: [
-                        #{ kind: "title", icon: "laptop", text: "Busy Bar", color: orange, note: "a two-line status display" },
+                        #{ kind: "title", icon: "person", text: "Account", color: sky },
+                        cfg("Login (the real mailbox, not an alias)", "mail.user"),
+                        #{ kind: "columns", items: [cfg("IMAP host", "mail.host"), cfg("Port", "mail.port")] },
+                        secret(data, "Password (Google: an app password, 16 letters)", "imap-password", sky),
+                        #{ kind: "hbox", h: 36.0, items: [caption("Logs in and counts the messages.")], right: [button("bolt", "Test the connection", ["mail.test"])] },
+                        status_line(ui, "mail.status"),
+                    ],
+                }],
+            },
+        ],
+    }
+}
+
+fn settings_bar(data, slots) {
+    let ui = data.ui;
+    let orange = tone::orange();
+    #{
+        subtitle: "The Busy Bar is a two-line display on your desk. It shows the job search as it is now.",
+        tools: [],
+        nodes: [
+            #{
+                kind: "panel",
+                key: "bar",
+                rect: slots["left"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "laptop", text: "Busy Bar", color: orange },
                         switch("Show the job search on the Busy Bar", "", "busyBar.enabled", orange),
                         switch("Blink when mail changes an application", "", "busyBar.blinkOnMail", orange),
-                        space(4.0),
-                        soft("Connection"),
+                        gap(),
+                        #{ kind: "title", icon: "bolt", text: "Connection", color: orange },
                         choice(ui, "busyBar.connection", ["usb", "wifi", "cloud"], orange),
-                        cfg("Host or address (Wi-Fi), empty for USB and Busy Cloud", "busyBar.host"),
+                        space(6.0),
+                        cfg("Host or address (Wi-Fi). Empty for USB and Busy Cloud", "busyBar.host"),
                         #{ kind: "columns", items: [cfg("Sync every, minutes", "busyBar.syncMinutes"), cfg("Priority, 1 to 100", "busyBar.priority")] },
                         secret(data, "API token (Wi-Fi and Busy Cloud)", "busybar-token", orange),
-                        soft("On the display now"),
+                    ],
+                }],
+            },
+            #{
+                kind: "panel",
+                key: "display",
+                rect: slots["right"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "eye", text: "On the display now", color: orange, note: "from scripts/busybar.rn" },
                         #{ kind: "well", items: [
                             #{ kind: "text", text: data.bar.top, mono: true, weight: 1, size: 15.0 },
                             #{ kind: "text", text: data.bar.bottom, mono: true, size: 12.0, tone: "soft" },
                         ] },
-                        space(6.0),
-                        #{ kind: "hbox", items: [button("bolt", "Test", ["bar.test"]), primary("arrow-up", "Sync now", orange, ["bar.sync"])], right: [button("cross", "Clear the display", ["bar.clear"])] },
+                        space(10.0),
+                        #{ kind: "hbox", h: 36.0, items: [small("bolt", "Test", ["bar.test"]), small("cross", "Clear the display", ["bar.clear"])], right: [primary("arrow-up", "Sync now", orange, ["bar.sync"])] },
                         status_line(ui, "bar.status"),
-                        caption("The two lines come from scripts/busybar.rn."),
+                    ],
+                }],
+            },
+        ],
+    }
+}
+
+fn settings_updates(data, slots) {
+    let teal = tone::teal();
+    #{
+        subtitle: "The app is built from its own repository. It can pull new commits, rebuild and restart.",
+        tools: [],
+        nodes: [
+            #{
+                kind: "panel",
+                key: "updates",
+                rect: slots["left"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "reload", text: "Updates", color: teal },
+                        #{ kind: "well", items: [#{ kind: "text", text: data.update.line, weight: 1 }, caption(`This build: ${data.build}`)] },
+                        space(8.0),
+                        #{ kind: "hbox", h: 36.0, items: [small("search", if data.update.busy { "Working…" } else { "Check now" }, ["update.check"])], right: [#{ kind: "button", icon: "bolt", text: "Update and restart", color: teal, on: ["update.install"], enabled: data.update.ready && !data.update.busy }] },
+                        gap(),
+                        #{ kind: "title", icon: "gear", text: "When", color: teal },
+                        switch("Check when the app starts", "", "update.checkOnStart", teal),
+                        switch("Install without asking", "pull, build, restart", "update.autoInstall", teal),
+                    ],
+                }],
+            },
+            #{
+                kind: "panel",
+                key: "build",
+                rect: slots["right"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "box", text: "Where things are", color: tone::grey() },
+                        soft("The app's repository"),
+                        #{ kind: "well", items: [#{ kind: "text", text: data.repo, mono: true, size: 11.0 }] },
+                        space(8.0),
+                        soft("Settings and database"),
+                        #{ kind: "well", items: [#{ kind: "text", text: data.data_dir, mono: true, size: 11.0 }] },
+                        space(8.0),
+                        note("An update runs git pull (fast-forward only), scripts/build_app.sh and scripts/install.sh. Local changes in the repository are never discarded."),
                     ],
                 }],
             },
@@ -1550,7 +1789,7 @@ fn settings_targets(data, slots) {
             #{
                 kind: "hbox",
                 items: [if sure { primary("trash", "Really remove this target?", [0.92, 0.27, 0.25], ["targets.delete", open]) } else { button("trash", "Remove", ["targets.delete", open]) }],
-                right: [button("wand", "Open Compose", ["go", "compose"])],
+                right: [small("wand", "Open Compose", ["go", "compose"])],
             },
         ]
     };
@@ -1566,6 +1805,63 @@ fn settings_targets(data, slots) {
 
 // ---- Mail -----------------------------------------------------------------------------------
 
+// ---- Data flow ------------------------------------------------------------------------------
+
+// The system map: who gives the facts, what the app writes, and how a push becomes the live
+// site. `data`: live (the id of a box to the line under its name).
+// A box: id, title, icon, color, x and y (0.0 to 1.0 on the map), about (shown under the
+// pointer), on (where a click goes). A line: from, to, label, both (it answers), over (it goes
+// over the top of the map), at (where its label sits, 0.0 to 1.0).
+pub fn screen_flow(data, w, h) {
+    let slots = layout("flow", w, h, 0.0);
+    let live = data.live;
+    let green = accent_of("publish");
+    let to_tab = |n| ["do", [["set", "settings.tab", n], ["go", "settings"]]];
+    let boxes = [
+        #{ id: "mail", title: "Mailbox", icon: "envelope", color: accent_of("mail"), x: 0.0, y: 0.14, about: "The contact@ mailbox. Read over IMAP, read-only: replies turn into application stages.", on: ["go", "mail"] },
+        #{ id: "you", title: "Marty", icon: "person", color: accent_of("overview"), x: 0.0, y: 0.5, about: "Facts, notes and vacancies you type. Everything else is made from them.", on: ["go", "cards"] },
+        #{ id: "claude", title: "Claude (MCP)", icon: "wand", color: tone::orange(), x: 0.0, y: 0.88, about: "Claude Code drives the same data through the app started with --mcp.", on: to_tab(2) },
+        #{ id: "ai", title: "AI engine", icon: "cpu", color: accent_of("compose"), x: 0.333, y: 0.14, about: "Gets the fact cards and the need, returns a draft. Compose shows it before anything is written.", on: ["go", "compose"] },
+        #{ id: "app", title: "Dashboard", icon: "sparkles", color: accent_of("cards"), x: 0.333, y: 0.5, big: true, about: "This app: Rust, Bevy and Rune scripts. The only writer of the content.", on: ["go", "overview"] },
+        #{ id: "bar", title: "Busy Bar", icon: "laptop", color: tone::teal(), x: 0.333, y: 0.88, about: "The display on the desk: follow-ups that are due, a blink on new mail.", on: to_tab(4) },
+        #{ id: "journey", title: "Journey", icon: repo_icon("journey"), mark: "lock", color: accent_of("cards"), x: 0.667, y: 0.12, about: "Private repository: fact cards, Applications.md, cover letters. The source of truth.", on: ["go", "cards"] },
+        #{ id: "resume", title: "Resume", icon: repo_icon("resume"), color: green, x: 0.667, y: 0.37, about: "Public repository: resume variants (Markdown, PDF, DOCX) and Showcase.", on: ["go", "publish"] },
+        #{ id: "site", title: "Site", icon: repo_icon("site"), color: accent_of("site"), x: 0.667, y: 0.63, about: "Public repository: the Astro site and content.toml. A push starts the build.", on: ["go", "site"] },
+        #{ id: "manager", title: "Dashboard repo", icon: repo_icon("manager"), color: tone::grey(), x: 0.667, y: 0.88, about: "The app's own repository. New commits there become an update of the app.", on: to_tab(6) },
+        #{ id: "actions", title: "GitHub Actions", icon: "gear", color: tone::blue(), x: 1.0, y: 0.9, about: "The only builder: takes Site and Resume, puts static files on the deploy branch.", on: ["go", "publish"] },
+        #{ id: "people", title: "Recruiters", icon: "people", color: accent_of("overview"), x: 1.0, y: 0.12, about: "They open vchudaev.dev, read the resume, and write back to the mailbox." },
+        #{ id: "cloud", title: "Cloudflare", icon: "cloud", color: tone::orange(), x: 1.0, y: 0.5, about: "Serves vchudaev.dev through a Tunnel to the Pi and counts visits and clicks.", on: ["go", "analytics"] },
+        #{ id: "pi", title: "Raspberry Pi", icon: "cpu", color: tone::red(), x: 1.0, y: 0.7, about: "At home. Pulls the deploy branch every 5 minutes; nginx serves the files. GitHub never connects to it.", on: ["go", "publish"] },
+    ];
+    for b in boxes {
+        b.sub = held(live, b.id, "");
+    }
+    let edges = [
+        #{ from: "you", to: "app", label: "facts" },
+        #{ from: "mail", to: "app", label: "replies" },
+        #{ from: "claude", to: "app", label: "MCP tools", both: true },
+        #{ from: "app", to: "ai", label: "cards, draft back", both: true },
+        #{ from: "app", to: "bar", label: "follow-ups" },
+        #{ from: "app", to: "journey", label: "cards, applications" },
+        #{ from: "app", to: "resume", label: "resumes" },
+        #{ from: "app", to: "site", label: "content" },
+        #{ from: "manager", to: "app", label: "self-update" },
+        #{ from: "resume", to: "site", label: "resume files" },
+        #{ from: "site", to: "actions", label: "push, build" },
+        #{ from: "actions", to: "pi", label: "deploy branch" },
+        #{ from: "pi", to: "cloud", label: "Tunnel" },
+        #{ from: "cloud", to: "people", label: "vchudaev.dev" },
+        #{ from: "cloud", to: "app", label: "visits", at: 0.1 },
+        #{ from: "people", to: "mail", label: "replies by mail", over: true },
+    ];
+    #{
+        title: "Data flow",
+        subtitle: "How a fact travels from you to vchudaev.dev and back. Point at a box to see its lines; click it to open its screen.",
+        tools: [button("reload", "Read again", ["reload"])],
+        nodes: [#{ kind: "flow", key: "map", rect: slots["map"], box_w: 204.0, boxes: boxes, edges: edges }],
+    }
+}
+
 // `data`: enabled, account, recipient, auto, busy, last_scan, pending: [uid, date, from,
 // subject, kind, row, company, role, summary]..., history: lines (newest first),
 // report: has, scanned, applied (lines), queued, error.
@@ -1573,7 +1869,7 @@ pub fn screen_mail(data, w, h) {
     let slots = layout("mail", w, h, 0.0);
     let sky = accent_of("mail");
     let green = tone::green();
-    let to_settings = ["do", [["set", "settings.tab", 2], ["go", "settings"]]];
+    let to_settings = ["do", [["set", "settings.tab", 3], ["go", "settings"]]];
 
     let waiting = [];
     for p in data.pending {
@@ -1704,10 +2000,17 @@ fn settings_look(data, slots) {
                     kind: "scroll",
                     items: [
                         #{ kind: "title", icon: "gear", text: "General", color: grey },
-                        #{ kind: "hbox", items: [text("Appearance")], right: [#{ kind: "segments", bind: "prefs.appearance", options: ["System", "Light", "Dark"], color: blue }] },
-                        space(4.0),
-                        #{ kind: "hbox", items: [text("Interface script"), caption("glass.rn, Rune")], right: [button("code", "Open script", ["script.open"])] },
-                        caption(`Kept in ${data.prefs_file}`),
+                        #{ kind: "hbox", h: 40.0, items: [text("Appearance")], right: [#{ kind: "segments", bind: "prefs.appearance", options: ["System", "Light", "Dark"], color: blue }] },
+                        caption("System follows the appearance of macOS."),
+                        gap(),
+                        // Not a setting of the look: a way into the file that draws all of this.
+                        #{ kind: "title", icon: "code", text: "For tinkering", color: grey },
+                        #{ kind: "well", items: [
+                            #{ kind: "hbox", h: 30.0, items: [text("Interface script"), caption("scripts/glass.rn, Rune")], right: [small("code", "Open in editor", ["script.open"])] },
+                            caption("Every screen is built there. Save the file and the window follows."),
+                        ] },
+                        space(6.0),
+                        caption(`The look is kept in ${data.prefs_file}`),
                     ],
                 }],
             },

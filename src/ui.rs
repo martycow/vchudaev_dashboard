@@ -122,6 +122,11 @@ fn weighted(id: FontId, weight: u8) -> FontId {
     }
 }
 
+/// The system font at a size and a weight, to measure text before it is painted.
+pub fn weighted_font(size: f32, weight: u8) -> FontId {
+    weighted(font(size), weight)
+}
+
 /// Paints text. `weight` 0 is regular, 1 semibold, 2 bold.
 pub fn paint_text(painter: &Painter, pos: Pos2, anchor: Align2, s: &str, id: FontId, color: Color32, weight: u8) -> Rect {
     painter.text(pos, anchor, s, weighted(id, weight), color)
@@ -224,23 +229,27 @@ pub fn header(cx: &mut Cx, root: &mut Ui, rect: Rect, title: &str, subtitle: &st
 }
 
 /// A glass button: a capsule with an icon and a word. `tint` makes it a prominent, coloured one.
-pub fn button(cx: &mut Cx, ui: &mut Ui, id: &str, icon_name: &str, text_: &str, tint: Option<Color32>, enabled: bool) -> bool {
-    let galley = ui.painter().layout_no_wrap(text_.to_string(), font(13.5), Color32::WHITE);
+/// Three sizes of one button: coloured (the one main action of a group), plain glass (other
+/// actions) and small (a quiet action beside a value). A button that is off loses its colour.
+pub fn button(cx: &mut Cx, ui: &mut Ui, id: &str, icon_name: &str, text_: &str, tint: Option<Color32>, enabled: bool, small: bool) -> bool {
+    let (height, size, mark) = if small { (28.0, 12.5, 13.0) } else { (36.0, 13.5, 16.0) };
+    let galley = ui.painter().layout_no_wrap(text_.to_string(), font(size), Color32::WHITE);
     let has_icon = !icon_name.is_empty();
-    let width = galley.size().x + if has_icon { 24.0 } else { 0.0 } + if text_.is_empty() { 12.0 } else { 30.0 };
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+    let pad = if small { 11.0 } else { 15.0 };
+    let width = galley.size().x + if has_icon { mark + 8.0 } else { 0.0 } + if text_.is_empty() { 12.0 } else { pad * 2.0 };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let id = ui.id().with(id);
-    let dim = if enabled { 1.0 } else { 0.45 };
-    let style = tint.map(|c| (c, cx.theme.pill_tint * dim));
-    let (response, drawn) = cx.bubble(ui, id, rect, 18.0, style, 1.0);
+    let tint = tint.filter(|_| enabled);
+    let style = tint.map(|c| (c, cx.theme.pill_tint));
+    let (response, drawn) = cx.bubble(ui, id, rect, height / 2.0, style, if enabled { 1.0 } else { 0.55 });
     let ink = if tint.is_some() { Color32::WHITE } else { cx.theme.text };
-    let ink = alpha(ink, dim * ui.opacity());
-    let mut x = drawn.left() + if text_.is_empty() { 18.0 } else { 15.0 };
+    let ink = alpha(ink, if enabled { 1.0 } else { 0.4 } * ui.opacity());
+    let mut x = drawn.left() + if text_.is_empty() { 18.0 } else { pad };
     if has_icon {
-        icon(ui.painter(), icon_name, pos2(x + 7.0, drawn.center().y), 16.0, ink);
-        x += 22.0;
+        icon(ui.painter(), icon_name, pos2(x + mark / 2.0 - 1.0, drawn.center().y), mark, ink);
+        x += mark + 6.0;
     }
-    paint_text(ui.painter(), pos2(x, drawn.center().y), Align2::LEFT_CENTER, text_, font(13.5), ink, if tint.is_some() { 1 } else { 0 });
+    paint_text(ui.painter(), pos2(x, drawn.center().y), Align2::LEFT_CENTER, text_, font(size), ink, if tint.is_some() { 1 } else { 0 });
     enabled && response.clicked()
 }
 
