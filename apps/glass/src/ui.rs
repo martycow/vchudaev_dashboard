@@ -240,7 +240,8 @@ pub fn wide_button(cx: &mut Cx, ui: &mut Ui, id: &str, icon_name: &str, text_: &
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
     let dim = if enabled { 1.0 } else { 0.4 };
     let (response, drawn) = cx.bubble(ui, ui.id().with(id), rect, 20.0, Some((tint, cx.theme.pill_tint * dim)), 1.0);
-    let ink = alpha(Color32::WHITE, (0.35 + 0.65 * dim) * ui.opacity());
+    // A button that is off shows quiet text of the theme's own colour.
+    let ink = if enabled { alpha(Color32::WHITE, ui.opacity()) } else { alpha(cx.theme.text, 0.5 * ui.opacity()) };
     let galley = ui.painter().layout_no_wrap(text_.to_string(), font(14.5), ink);
     let x = drawn.center().x - (galley.size().x + 24.0) / 2.0;
     icon(ui.painter(), icon_name, pos2(x + 8.0, drawn.center().y), 17.0, ink);
@@ -335,7 +336,7 @@ pub fn chip(ui: &mut Ui, icon_name: &str, s: &str, color: Color32, strong: bool)
     let width = galley.size().x + if icon_name.is_empty() { 18.0 } else { 34.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
     let o = ui.opacity();
-    let ink = if ui.visuals().dark_mode { color.lerp_to_gamma(Color32::WHITE, 0.35) } else { color };
+    let ink = if ui.visuals().dark_mode { color.lerp_to_gamma(Color32::WHITE, 0.35) } else { color.lerp_to_gamma(Color32::BLACK, 0.3) };
     ui.painter().rect(rect, 12.0, alpha(color, if strong { 0.34 } else { 0.2 } * o), Stroke::new(1.0, alpha(color, if strong { 1.0 } else { 0.4 } * o)), StrokeKind::Inside);
     let mut x = rect.left() + 9.0;
     if !icon_name.is_empty() {

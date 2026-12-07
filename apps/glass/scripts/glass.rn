@@ -4,8 +4,8 @@
 // From the app: sin, cos, exp, sqrt, floor, pi(), lerp(a, b, t), clamp(x, lo, hi),
 // mix(colour, colour, t), hsl(hue, saturation, lightness), capital(text).
 //
-// What lives here: the navigation, the theme, every panel's place, all motion, the whole
-// Overview screen (built from app data as a tree of panels) and the living scene behind it.
+// What lives here: the navigation, the theme, every panel's place, all motion, every screen
+// (each one is built from app data as a tree of panels and controls) and the living scene.
 
 // ---- Navigation -----------------------------------------------------------------------------
 
@@ -249,8 +249,65 @@ mod tone {
 }
 
 // ---- Building blocks of a screen ------------------------------------------------------------
+//
+// A screen function gets the app's data and returns
+//   #{ title, subtitle, tools: [...], nodes: [...], dialog: #{...} or () }
+// `nodes` are placed things (they carry a rect): "stat", "panel", "plain".
+// Inside a panel go items: title, heading, text, space, empty, bar, row, chart, plot, scroll,
+// hscroll, hbox, columns, indent, button, segments, search, field, editor, well, toggle, tick,
+// chip, stage, pill, tag, head, grid.
+// A control with `bind: "some.key"` keeps its value in data.ui["some.key"].
+// A control with `on: [...]` asks the app for an action when it is clicked:
+//   ["go", section]  ["set", key, value]  ["unset", key]  ["toast", text]  ["reload"]  ["do", [actions]]
+//   ["apps.new"] ["apps.open", number] ["apps.close"] ["apps.save"]
+//   ["cards.open", id] ["cards.close"] ["cards.save"] ["cards.delete"]
+//   ["compose.pick", id] ["compose.run"] ["compose.save"]
+//   ["site.set", path, "text" | "number" | "list"] ["site.set_bool", path, value] ["site.check"] ["site.build"]
+//   ["publish.refresh"] ["publish.regen"] ["publish.ask", repo] ["publish.cancel"] ["publish.push", repo]
 
-// What can sit inside a panel.
+// A value the controls hold, or `otherwise` when nobody touched the control yet.
+fn held(ui, key, otherwise) {
+    match ui.get(key) {
+        Some(value) => value,
+        None => otherwise,
+    }
+}
+
+fn text(s) {
+    #{ kind: "text", text: s }
+}
+
+fn soft(s) {
+    #{ kind: "text", text: s, tone: "soft" }
+}
+
+fn caption(s) {
+    #{ kind: "text", text: s, tone: "soft", size: 11.5 }
+}
+
+fn space(size) {
+    #{ kind: "space", size: size }
+}
+
+fn field(label, key) {
+    #{ kind: "field", label: label, bind: key }
+}
+
+fn button(icon, word, on) {
+    #{ kind: "button", icon: icon, text: word, on: on }
+}
+
+// A coloured, prominent button.
+fn primary(icon, word, color, on) {
+    #{ kind: "button", icon: icon, text: word, color: color, on: on }
+}
+
+fn ease_out(t) {
+    let t = 1.0 - clamp(t, 0.0, 1.0);
+    1.0 - t * t * t
+}
+
+// What can sit inside an Overview panel.
 enum Item {
     // A labelled bar; share runs 0.0 to 1.0.
     Bar { label, icon, color, count, share },
@@ -259,16 +316,28 @@ enum Item {
     // A smooth line chart.
     Chart { values, color },
     // A quiet line of text.
-    Text(text),
+    Text(words),
 }
 
 impl Item {
-    fn build(self) {
+    // Turns the item into a node. `go` is the section a click opens ("" for none).
+    fn build(self, go) {
+        let on = if go == "" { () } else { ["go", go] };
         match self {
             Item::Bar { label, icon, color, count, share } => #{ kind: "bar", label: label, icon: icon, color: color, count: count, share: share },
-            Item::Row { title, sub, right, stage, mark, color } => #{ kind: "row", title: title, sub: sub, right: right, stage: stage, mark: mark, color: color },
-            Item::Chart { values, color } => #{ kind: "chart", values: values, color: color },
-            Item::Text(text) => #{ kind: "text", text: text },
+            Item::Row { title, sub, right, stage, mark, color } => #{
+                kind: "row",
+                h: if stage == "" { 42.0 } else { 46.0 },
+                lead: #{ kind: mark, color: color },
+                title: title,
+                bold: mark == "ring",
+                sub: sub,
+                right: right,
+                stage: stage,
+                on: on,
+            },
+            Item::Chart { values, color } => #{ kind: "chart", values: values, color: color, on: on },
+            Item::Text(words) => soft(words),
         }
     }
 }
@@ -294,38 +363,42 @@ impl Panel {
     }
 
     fn add(self, item) {
-        self.items.push(item.build());
+        self.items.push(item);
         self
     }
 
     // Takes anything you can loop over: a list, an iterator, a generator.
     fn extend(self, items) {
         for item in items {
-            self.items.push(item.build());
+            self.items.push(item);
         }
         self
     }
 
     fn build(self, slots) {
-        #{ kind: "panel", rect: slots[self.slot], title: self.title, icon: self.icon, color: self.color, note: self.note, go: self.go, items: self.items }
+        let head = #{ kind: "title", icon: self.icon, text: self.title, color: self.color, note: self.note };
+        let body = [];
+        let chart = false;
+        for item in self.items {
+            if let Item::Chart { values, color } = item {
+                chart = true;
+            }
+            body.push(item.build(self.go));
+        }
+        // A chart takes the rest of the panel; lists scroll.
+        let items = if chart { [head, body] } else { [head, #{ kind: "scroll", items: body }] };
+        #{ kind: "panel", rect: slots[self.slot], items: items }
     }
-}
-
-fn ease_out(t) {
-    let t = 1.0 - clamp(t, 0.0, 1.0);
-    1.0 - t * t * t
 }
 
 // ---- Overview -------------------------------------------------------------------------------
 
-// The whole first screen. `data` comes from the app:
-//   name, hour, date, since (seconds on this screen),
+// `data`: name, hour, date, since (seconds on this screen),
 //   counts: active, talks, offers, reply_rate, cards
 //   pipeline: [stage, count]..., total
 //   next: [company, role, next_step, due, stage, late]...
 //   visits, traffic: [requests per day]
 //   repos: [name, branch, changed]..., repos_ready
-// Returns the title, the subtitle and the list of things to draw.
 pub fn overview(data, w, h) {
     let slots = layout("overview", w, h, 0.0);
     let c = data.counts;
@@ -341,7 +414,7 @@ pub fn overview(data, w, h) {
             value: s[1],
             icon: s[2],
             color: s[3],
-            go: if s[2] == "stack" { "cards" } else { "applications" },
+            on: ["go", if s[2] == "stack" { "cards" } else { "applications" }],
         });
         i += 1;
     }
@@ -398,7 +471,614 @@ pub fn overview(data, w, h) {
     }));
     nodes.push(repos.build(slots));
 
-    #{ title: greeting(data.hour, data.name), subtitle: data.date, nodes: nodes }
+    #{
+        title: greeting(data.hour, data.name),
+        subtitle: data.date,
+        tools: [button("reload", "Reload", ["reload"])],
+        nodes: nodes,
+    }
+}
+
+// ---- Applications ---------------------------------------------------------------------------
+
+// `data`: rows: [number, company, role, location, stage, applied, due, late, active, hit]...
+//   (newest first; `hit` says the row matches the search), total, active, editing (a number, or -1),
+//   detail (0.0 to 1.0 while the editor opens), stages, history: [field, old, new, at, source]...
+pub fn screen_applications(data, w, h) {
+    let slots = layout("applications", w, h, data.detail);
+    let ui = data.ui;
+    let blue = accent_of("applications");
+
+    // The switch in the header picks which rows stay.
+    let keep = match held(ui, "apps.filter", 0) {
+        0 => |r| r.active,
+        2 => |r| !r.active,
+        _ => |r| true,
+    };
+    let rows = data.rows.iter().filter(keep).filter(|r| r.hit).map(|r| #{
+        kind: "row",
+        key: `app-${r.number}`,
+        h: 52.0,
+        selected: if r.number == data.editing { blue } else { () },
+        selected_alpha: 0.38,
+        lead: #{ kind: "disc", color: stage(r.stage)[1], text: `${r.number}` },
+        title: r.company,
+        size: 14.0,
+        bold: true,
+        sub: if r.role == "" { r.location } else { r.role },
+        stage: r.stage,
+        far: r.applied,
+        extra: if r.due == "" { () } else { #{ icon: "calendar", text: r.due, color: if r.late { tone::red() } else { () } } },
+        on: ["apps.open", r.number],
+    }).collect::<Vec>();
+
+    let list = if rows.is_empty() {
+        [#{ kind: "empty", title: "Nothing here", text: "Change the filter or add an application." }]
+    } else {
+        [#{ kind: "scroll", items: rows }]
+    };
+    let nodes = [#{ kind: "panel", key: "list", rect: slots["list"], pad: 8.0, items: list }];
+
+    if data.detail > 0.01 && data.editing >= 0 {
+        nodes.push(application_editor(data, slots["editor"], blue));
+    }
+
+    #{
+        title: "Applications",
+        subtitle: `${data.active} active of ${data.total}`,
+        tools: [
+            primary("plus", "New", blue, ["apps.new"]),
+            #{ kind: "search", bind: "apps.query" },
+            #{ kind: "segments", bind: "apps.filter", options: ["Active", "All", "Closed"], color: blue },
+        ],
+        nodes: nodes,
+    }
+}
+
+// The side panel that slides open on a click. It fades in with `detail`.
+fn application_editor(data, rect, blue) {
+    let ui = data.ui;
+    let chosen = held(ui, "app.stage", "");
+    let stages = data.stages.iter().map(|s| #{ kind: "stage", stage: s, strong: s == chosen, on: ["set", "app.stage", s] }).collect::<Vec>();
+    let dash = |s| if s == "" { "—" } else { s };
+    let history = [];
+    if !data.history.is_empty() {
+        history.push(space(10.0));
+        history.push(caption("History"));
+        for change in data.history {
+            history.push(#{ kind: "text", text: `${change.field}: ${dash(change.old)} → ${dash(change.new)}`, size: 12.0, wrap: true });
+            history.push(#{ kind: "text", text: `${change.at} · ${change.source}`, size: 10.5, tone: "faint" });
+        }
+    }
+    #{
+        kind: "panel",
+        key: "editor",
+        rect: rect,
+        arrive: false,
+        opacity: data.detail,
+        items: [
+            #{
+                kind: "hbox",
+                items: [#{ kind: "heading", text: `#${data.editing}` }],
+                right: [button("cross", "", ["apps.close"])],
+            },
+            #{
+                kind: "scroll",
+                gap: 4.0,
+                items: [
+                    field("Company", "app.company"),
+                    field("Role", "app.role"),
+                    field("Location", "app.location"),
+                    caption("Stage"),
+                    #{ kind: "hbox", wrap: true, items: stages },
+                    space(6.0),
+                    #{ kind: "columns", items: [field("Applied", "app.applied"), field("Due", "app.due")] },
+                    field("Next step", "app.next_step"),
+                    #{ kind: "field", label: "Notes", bind: "app.notes", rows: 4 },
+                    space(4.0),
+                    #{ kind: "button", wide: true, icon: "check", text: "Save", color: blue, enabled: held(ui, "app.company", "").trim() != "", on: ["apps.save"] },
+                    history,
+                ],
+            },
+        ],
+    }
+}
+
+// ---- Fact cards -----------------------------------------------------------------------------
+
+// `data`: cards: [id, title, kind, private, sub, hit]..., kinds: every card type in order,
+//   open (the editor is open), draft_id ("" for a new card), dialog_age (seconds, up to 1.0).
+pub fn screen_cards(data, w, h) {
+    let slots = layout("cards", w, h, 0.0);
+    let ui = data.ui;
+    let purple = accent_of("cards");
+    let chosen = held(ui, "cards.kind", "");
+
+    // One glass capsule per type that has cards; the chosen one fills with its colour.
+    let pills = [#{ kind: "pill", key: "all", icon: "list", text: `All  ${data.cards.len()}`, color: purple, selected: chosen == "", on: ["set", "cards.kind", ""] }];
+    for kind in data.kinds {
+        let count = data.cards.iter().filter(|c| c.kind == kind).count();
+        if count > 0 {
+            let look = card_kind(kind);
+            pills.push(#{ kind: "pill", key: kind, icon: look[1], text: `${look[0]}  ${count}`, color: look[2], selected: chosen == kind, on: ["set", "cards.kind", kind] });
+        }
+    }
+
+    let tiles = data.cards.iter().filter(|c| chosen == "" || c.kind == chosen).filter(|c| c.hit).map(|c| {
+        let look = card_kind(c.kind);
+        #{
+            key: c.id,
+            icon: look[1],
+            color: look[2],
+            title: c.title,
+            sub: if c.sub == "" { look[0] } else { c.sub },
+            chip: if c.private { #{ icon: "lock", text: "Private", color: tone::red() } } else { () },
+            on: ["cards.open", c.id],
+        }
+    }).collect::<Vec>();
+    let private = data.cards.iter().filter(|c| c.private).count();
+
+    #{
+        title: "Fact Cards",
+        subtitle: `${data.cards.len()} facts · ${private} private`,
+        tools: [
+            primary("plus", "New", purple, ["cards.open", ""]),
+            #{ kind: "search", bind: "cards.query" },
+        ],
+        nodes: [
+            #{ kind: "plain", key: "kinds", rect: slots["kinds"], items: [#{ kind: "hscroll", items: pills }] },
+            #{ kind: "plain", key: "grid", rect: slots["grid"], bleed_y: 0.0, items: [#{ kind: "grid", tile: card_tile(), tiles: tiles }] },
+        ],
+        dialog: if data.open { card_dialog(data, slots["dialog"], purple) } else { () },
+    }
+}
+
+// The card editor: a sheet that springs up over the dimmed window.
+fn card_dialog(data, place, purple) {
+    let ui = data.ui;
+    let age = clamp(data.dialog_age / 0.45, 0.0, 1.0);
+    let s = spring(age);
+    let scale = 0.94 + 0.06 * s;
+    let rect = [
+        place[0] + place[2] * (1.0 - scale) / 2.0,
+        place[1] + place[3] * (1.0 - scale) / 2.0 + (1.0 - s) * 40.0,
+        place[2] * scale,
+        place[3] * scale,
+    ];
+    let chosen = held(ui, "card.type", "");
+    let kinds = data.kinds.iter().map(|k| {
+        let look = card_kind(k);
+        #{ kind: "chip", icon: look[1], text: look[0], color: look[2], strong: k == chosen, on: ["set", "card.type", k] }
+    }).collect::<Vec>();
+    let sure = held(ui, "card.confirm", false);
+    let trash = if data.draft_id == "" {
+        []
+    } else if sure {
+        [primary("trash", "Really move to Trash?", [0.92, 0.27, 0.25], ["cards.delete"])]
+    } else {
+        [button("trash", "Move to Trash", ["cards.delete"])]
+    };
+    #{
+        rect: rect,
+        opacity: clamp(age * 3.0, 0.0, 1.0),
+        dim: 0.6,
+        on_escape: ["cards.close"],
+        items: [
+            #{
+                kind: "hbox",
+                items: [#{ kind: "heading", text: if data.draft_id == "" { "New card" } else { data.draft_id } }],
+                right: [#{ kind: "toggle", bind: "card.private", color: tone::red() }, #{ kind: "text", text: "Private", tone: "soft", size: 13.0 }],
+            },
+            space(4.0),
+            #{ kind: "hbox", wrap: true, items: kinds },
+            space(8.0),
+            field("Title", "card.title"),
+            #{ kind: "columns", items: [field("Organisation", "card.org"), field("Period", "card.period")] },
+            field("Tags, comma separated", "card.tags"),
+            caption("Body (Markdown)"),
+            #{ kind: "editor", bind: "card.body", reserve: 58.0, rows: 8 },
+            space(8.0),
+            #{
+                kind: "hbox",
+                items: trash,
+                right: [
+                    #{ kind: "button", icon: "check", text: "Save", color: purple, enabled: held(ui, "card.title", "").trim() != "", on: ["cards.save"] },
+                    button("", "Cancel", ["cards.close"]),
+                ],
+            },
+        ],
+    }
+}
+
+// ---- Compose --------------------------------------------------------------------------------
+
+// `data`: targets: [id, name, repo, path]..., engine, busy, elapsed (seconds).
+pub fn screen_compose(data, w, h) {
+    let slots = layout("compose", w, h, 0.0);
+    let ui = data.ui;
+    let orange = accent_of("compose");
+    let chosen = held(ui, "compose.target", "");
+    let has_text = held(ui, "compose.output", "") != "";
+
+    let targets = data.targets.iter().map(|t| #{
+        kind: "row",
+        key: t.id,
+        h: 48.0,
+        selected: if t.id == chosen { orange } else { () },
+        lead: #{
+            kind: "icon",
+            icon: match t.repo {
+                "site" => "globe",
+                "journey" => "envelope",
+                _ => "doc",
+            },
+            color: orange,
+        },
+        title: t.name,
+        size: 13.0,
+        sub: `${t.repo}/${t.path}`,
+        on: ["compose.pick", t.id],
+    }).collect::<Vec>();
+
+    let status = if data.busy { [#{ kind: "text", text: `Writing… ${data.elapsed} s`, tone: "soft", size: 13.0 }] } else { [] };
+    #{
+        title: "Compose",
+        subtitle: "The AI writes a file from your fact cards. Nothing is committed.",
+        tools: [button("cpu", data.engine, ())],
+        nodes: [
+            #{
+                kind: "panel",
+                key: "targets",
+                rect: slots["targets"],
+                pad: 12.0,
+                items: [space(6.0), #{ kind: "title", icon: "doc", text: "Targets", color: orange, indent: 8.0 }, #{ kind: "scroll", items: targets }],
+            },
+            #{
+                kind: "panel",
+                key: "work",
+                rect: slots["work"],
+                items: [
+                    #{ kind: "field", label: "What do you need? (optional)", bind: "compose.need", rows: 2 },
+                    #{
+                        kind: "hbox",
+                        items: [#{ kind: "toggle", bind: "compose.private", color: tone::red() }, text("Include private cards")],
+                        right: [
+                            #{ kind: "button", icon: "wand", text: "Compose", color: orange, enabled: !data.busy && chosen != "", on: ["compose.run"] },
+                            status,
+                        ],
+                    },
+                    space(4.0),
+                    #{
+                        kind: "editor",
+                        bind: "compose.output",
+                        reserve: 56.0,
+                        rows: 12,
+                        radius: 16.0,
+                        stick: data.busy,
+                        placeholder: if data.busy { () } else { #{ icon: "wand", title: "Ready", text: "Press Compose. You can edit the text before you save it." } },
+                    },
+                    space(6.0),
+                    #{ kind: "hbox", items: [], right: [#{ kind: "button", icon: "save", text: "Save to file", enabled: has_text && !data.busy, on: ["compose.save"] }] },
+                ],
+            },
+        ],
+    }
+}
+
+// ---- Site -----------------------------------------------------------------------------------
+
+// `data`: loaded, content (the whole content.toml as a value), keys (its sections in order),
+//   error, report, building.
+pub fn screen_site(data, w, h) {
+    let slots = layout("site", w, h, 0.0);
+    let ui = data.ui;
+    let teal = accent_of("site");
+    let tools = [
+        #{ kind: "button", icon: "hammer", text: if data.building { "Building…" } else { "Check + build" }, enabled: !data.building, on: ["site.build"] },
+        button("seal", "Check", ["site.check"]),
+    ];
+    let subtitle = "vchudaev.dev settings. Saved to content.toml; nothing is committed.";
+    if !data.loaded {
+        let whole = [slots["sections"][0], slots["sections"][1], slots["values"][0] + slots["values"][2] - slots["sections"][0], slots["values"][3]];
+        return #{
+            title: "Site",
+            subtitle: subtitle,
+            tools: tools,
+            nodes: [#{ kind: "panel", rect: whole, items: [#{ kind: "empty", top: 80.0, title: "Could not read the site", text: data.error }] }],
+        };
+    }
+
+    let chosen = held(ui, "site.section", "");
+    let sections = data.keys.iter().map(|key| {
+        let value = data.content[key];
+        #{
+            kind: "row",
+            key: key,
+            h: 36.0,
+            selected: if key == chosen { teal } else { () },
+            title: capital(key),
+            right: if value is Vec { `${value.len()}` } else { "" },
+            on: ["set", "site.section", key],
+        }
+    }).collect::<Vec>();
+
+    let values = if chosen == "" { [] } else { site_tree(ui, chosen, chosen, data.content[chosen], 0, teal) };
+    if data.report != "" {
+        values.push(space(8.0));
+        values.push(#{ kind: "well", text: data.report });
+    }
+
+    #{
+        title: "Site",
+        subtitle: subtitle,
+        tools: tools,
+        nodes: [
+            #{ kind: "panel", key: "sections", rect: slots["sections"], pad: 12.0, items: [#{ kind: "scroll", items: sections }] },
+            #{
+                kind: "panel",
+                key: "values",
+                rect: slots["values"],
+                pad: 22.0,
+                items: [#{ kind: "heading", text: capital(chosen) }, space(4.0), #{ kind: "scroll", gap: 4.0, items: values }],
+            },
+        ],
+    }
+}
+
+// The name to show for one item of a list.
+fn item_title(item, index) {
+    if item is Object {
+        for key in ["title", "name", "label", "id", "slug"] {
+            if let Some(found) = item.get(key) {
+                if found is String && found != "" {
+                    return found;
+                }
+            }
+        }
+    }
+    `#${index + 1}`
+}
+
+// A text field that saves on Return or when you leave it.
+fn site_field(ui, name, hint, path, current, kind) {
+    let typed = held(ui, `site.edit.${path}`, current);
+    let label = if typed != current {
+        `${name}   · press Return to save`
+    } else if hint != "" {
+        `${name}   · ${hint}`
+    } else {
+        name
+    };
+    #{ kind: "field", key: path, label: label, bind: `site.edit.${path}`, original: current, rows: if current.len() > 90 { 3 } else { 1 }, commit: ["site.set", path, kind] }
+}
+
+// Any value of content.toml as controls. It calls itself for tables and lists inside.
+fn site_tree(ui, name, path, value, depth, accent) {
+    let out = [];
+    if value is Object {
+        if depth > 0 && name != "" {
+            out.push(#{ kind: "text", text: name, size: 12.5, tone: "soft", weight: 1 });
+        }
+        let keys = value.keys().collect::<Vec>();
+        keys.sort();
+        for key in keys {
+            out.extend(site_tree(ui, key, `${path}.${key}`, value[key], depth + 1, accent));
+        }
+    } else if value is Vec {
+        if value.iter().all(|v| v is String) {
+            // A list of words: one field, comma separated.
+            let joined = "";
+            for word in value {
+                if joined != "" {
+                    joined += ", ";
+                }
+                joined += word;
+            }
+            out.push(site_field(ui, name, "list, comma separated", path, joined, "list"));
+        } else {
+            if depth > 0 {
+                out.push(#{ kind: "text", text: `${name} · ${value.len()}`, size: 12.5, tone: "soft", weight: 1 });
+            }
+            let i = 0;
+            for item in value {
+                let item_path = `${path}[${i}]`;
+                let open = held(ui, `site.open.${item_path}`, false);
+                out.push(#{
+                    kind: "row",
+                    key: item_path,
+                    h: 38.0,
+                    well: true,
+                    lead: #{ kind: "arrow", open: open, color: accent },
+                    title: item_title(item, i),
+                    bold: true,
+                    on: ["set", `site.open.${item_path}`, !open],
+                });
+                if open {
+                    out.push(#{ kind: "indent", key: `in-${item_path}`, items: site_tree(ui, "", item_path, item, depth + 1, accent) });
+                    out.push(space(6.0));
+                }
+                i += 1;
+            }
+        }
+    } else if value is bool {
+        out.push(#{ kind: "hbox", key: path, items: [#{ kind: "toggle", value: value, color: accent, on: ["site.set_bool", path, !value] }, text(name)] });
+        out.push(space(4.0));
+    } else if value is String {
+        out.push(site_field(ui, name, "", path, value, "text"));
+    } else if value is i64 || value is f64 || value is u64 {
+        out.push(site_field(ui, name, "number", path, `${value}`, "number"));
+    }
+    out
+}
+
+// ---- Publish --------------------------------------------------------------------------------
+
+// `data`: repos: [kind, name, exists, branch, ahead, behind, public, changed: [path, code]...]...,
+//   ready, confirm (the repository whose "really push?" question is open), pushing, regenerating.
+// The app pushes only after ["publish.ask", repo] and then ["publish.push", repo]: two clicks.
+pub fn screen_publish(data, w, h) {
+    let slots = layout("publish", w, h, 0.0);
+    let ui = data.ui;
+    let green = accent_of("publish");
+    let nodes = [];
+    let i = 0;
+    for repo in data.repos {
+        nodes.push(#{ kind: "panel", key: `repo-${repo.kind}`, rect: slots[`repo.${i}`], items: repo_panel(data, ui, repo, green) });
+        i += 1;
+    }
+    if !data.ready {
+        nodes.push(#{ kind: "panel", rect: slots["repo.0"], items: [soft("Reading git…")] });
+    }
+    #{
+        title: "Publish",
+        subtitle: "Commit and push each repository. A push to vchudaev_site redeploys vchudaev.dev.",
+        tools: [
+            button("reload", "Refresh", ["publish.refresh"]),
+            #{ kind: "button", icon: "doc", text: if data.regenerating { "Building PDF and DOCX…" } else { "Regenerate resumes" }, enabled: !data.regenerating, on: ["publish.regen"] },
+        ],
+        nodes: nodes,
+    }
+}
+
+// The colour of a git status letter.
+fn change_color(code) {
+    if code.contains("?") || code.contains("A") {
+        tone::green()
+    } else if code.contains("D") {
+        tone::red()
+    } else {
+        tone::amber()
+    }
+}
+
+fn repo_panel(data, ui, repo, green) {
+    let clean = repo.changed.is_empty();
+    let head = #{
+        kind: "head",
+        icon: if clean { "seal" } else { "box" },
+        color: if clean { green } else { tone::amber() },
+        title: repo.name,
+        sub: if repo.exists { `${repo.branch}   ↑${repo.ahead} ↓${repo.behind}` } else { "not a git repository" },
+        chip: if repo.public { #{ icon: "eye", text: "Public", color: tone::amber() } } else { #{ icon: "lock", text: "Private" } },
+    };
+    if clean {
+        return [head, space(6.0), soft("Clean. Nothing to publish.")];
+    }
+
+    let skip = |file| `publish.skip.${repo.kind}/${file.path}`;
+    let chosen = repo.changed.iter().filter(|f| !held(ui, skip(f), false)).count();
+    let files = repo.changed.iter().map(|f| {
+        let on = !held(ui, skip(f), false);
+        #{
+            kind: "hbox",
+            key: f.path,
+            items: [
+                #{ kind: "tick", value: on, color: green, on: ["set", skip(f), on] },
+                #{ kind: "tag", text: f.code, color: change_color(f.code) },
+                #{ kind: "text", text: f.path, mono: true, size: 11.5 },
+            ],
+        }
+    }).collect::<Vec>();
+
+    let message = held(ui, `publish.msg.${repo.kind}`, "");
+    let count = if chosen == 1 { "1 file" } else { `${chosen} files` };
+    let ready = chosen > 0 && message.trim() != "" && data.pushing == "";
+    let action = if data.pushing == repo.kind {
+        #{ kind: "button", wide: true, icon: "arrow-up", text: "Pushing…", color: green, enabled: false }
+    } else if data.confirm == repo.kind {
+        // The second step: say plainly where the files go.
+        #{
+            kind: "columns",
+            items: [
+                #{ kind: "button", wide: true, id: "cancel", icon: "cross", text: "Cancel", color: [0.45, 0.47, 0.55], on: ["publish.cancel"] },
+                #{
+                    kind: "button",
+                    wide: true,
+                    id: "yes",
+                    icon: "arrow-up",
+                    text: if repo.public { `Yes, push ${count} to public GitHub` } else { `Yes, push ${count}` },
+                    color: [1.0, 0.45, 0.2],
+                    on: ["publish.push", repo.kind],
+                },
+            ],
+        }
+    } else {
+        #{ kind: "button", wide: true, icon: "arrow-up", text: `Commit and push ${count}`, color: green, enabled: ready, on: ["publish.ask", repo.kind] }
+    };
+
+    [
+        head,
+        space(6.0),
+        #{ kind: "scroll", reserve: 118.0, min: 40.0, gap: 3.0, items: files },
+        field("Commit message", `publish.msg.${repo.kind}`),
+        action,
+    ]
+}
+
+// ---- Analytics ------------------------------------------------------------------------------
+
+// 12345 becomes "12,345".
+fn group(n) {
+    let digits = `${n}`;
+    let out = "";
+    let left = digits.len();
+    for ch in digits.chars() {
+        if out != "" && left % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+        left -= 1;
+    }
+    out
+}
+
+// `data`: days: [date, short, visits, page_views, requests]..., oldest first.
+pub fn screen_analytics(data, w, h) {
+    let slots = layout("analytics", w, h, 0.0);
+    let indigo = accent_of("analytics");
+    let days = data.days;
+    let sum = |pick| days.iter().fold(0, |total, day| total + pick(day));
+    let today = if days.is_empty() { 0 } else { days[days.len() - 1].visits };
+    let tiles = [
+        ["Visits", sum(|d| d.visits), "walk", indigo],
+        ["Page views", sum(|d| d.page_views), "eye", tone::teal()],
+        ["Requests", sum(|d| d.requests), "bolt", [1.0, 0.33, 0.58]],
+        ["Visits today", today, "sun", tone::orange()],
+    ];
+    let nodes = [];
+    let i = 0;
+    for t in tiles {
+        nodes.push(#{ kind: "stat", rect: slots[`stat.${i}`], label: t[0], value: group(t[1]), icon: t[2], color: t[3] });
+        i += 1;
+    }
+
+    // The switch in the header picks the line.
+    let pick = match held(data.ui, "analytics.metric", 0) {
+        0 => |d| d.visits,
+        1 => |d| d.page_views,
+        _ => |d| d.requests,
+    };
+    let chart = if days.len() < 2 {
+        #{ kind: "empty", title: "No data yet", text: "The main app fills this in when a Cloudflare token is set in its Settings." }
+    } else {
+        #{
+            kind: "plot",
+            values: days.iter().map(|d| pick(d)).collect::<Vec>(),
+            labels: days.iter().map(|d| d.short).collect::<Vec>(),
+            tips: days.iter().map(|d| `${d.date}   ${group(pick(d))}`).collect::<Vec>(),
+            color: indigo,
+            // The line draws itself from the left when the screen opens.
+            reveal: ease_out(data.since / 0.9),
+        }
+    };
+    nodes.push(#{ kind: "panel", key: "chart", rect: slots["chart"], pad: 22.0, items: [#{ kind: "title", icon: "chart", text: "Daily", color: indigo }, chart] });
+
+    #{
+        title: "Analytics",
+        subtitle: `vchudaev.dev traffic from Cloudflare, ${days.len()} days on record`,
+        tools: [#{ kind: "segments", bind: "analytics.metric", options: ["Visits", "Page views", "Requests"], color: indigo }],
+        nodes: nodes,
+    }
 }
 
 // ---- The living scene -----------------------------------------------------------------------

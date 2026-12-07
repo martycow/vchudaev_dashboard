@@ -3,7 +3,7 @@
 use crate::app::{Dash, SECTIONS, Script};
 use crate::glass::{GlassLayer, GlassPlugin, Pane};
 use crate::icons::icon;
-use crate::screens;
+use crate::{act, feed, view};
 use crate::script::{GlassScript, num, nums, text};
 use crate::ui::{self, Cx, Theme, alpha, font, paint_text, rect_of, rgb, rounded};
 use bevy::prelude::*;
@@ -74,9 +74,19 @@ fn snapshot(mut commands: Commands, mut snap: ResMut<Snapshot>, mut dash: ResMut
         dash.go(list[index]);
         if std::env::var("GLASS_SNAPSHOT_OPEN").is_ok() {
             match list[index] {
-                "applications" => dash.apps.draft = dash.store.applications.rows.last().cloned(),
-                "cards" => screens::cards::open(&mut dash, None),
+                "applications" => {
+                    if let Some(row) = dash.store.applications.rows.last().cloned() {
+                        act::open_application(&mut dash, row);
+                    }
+                }
+                "cards" => act::open_card(&mut dash, None),
                 _ => {}
+            }
+        }
+        // GLASS_DO='[["set","apps.filter",1],["apps.open",57]]' runs actions before the picture.
+        if let Some(list) = std::env::var("GLASS_DO").ok().and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok()) {
+            for action in &list {
+                act::run(&mut dash, action);
             }
         }
         snap.step += 1;
@@ -148,22 +158,42 @@ fn frame(mut contexts: EguiContexts, mut dash: ResMut<Dash>, mut script: ResMut<
     let layout = script.call("layout", (section.clone(), screen.width() as f64, screen.height() as f64, detail as f64)).unwrap_or(Value::Null);
 
     let since = (dash.now - dash.section_since) as f32;
+    // The card editor belongs to the cards screen.
+    if section != "cards" {
+        dash.cards.draft = None;
+    }
+    // The script builds the screen from the app's data.
+    let function = if section == "overview" { "overview".to_string() } else { format!("screen_{section}") };
+    let tree = script.view(&function, feed::build(&section, dash, since, detail), screen.width() as f64, screen.height() as f64);
+
     let mut cx = Cx::new(&mut layer, script, theme, since, dash.now, screen);
     let mut root = Ui::new(ctx.clone(), "root".into(), UiBuilder::new().layer_id(LayerId::background()).max_rect(screen));
     sidebar(&mut cx, dash, &mut root, rect_of(&layout["sidebar"]));
     // A dialog takes the stage: the screen under it fades away and stops reacting.
-    cx.fade = 1.0 - ctx.animate_bool_with_time(Id::new("dialog-open"), dash.cards.draft.is_some(), 0.25);
-    match section.as_str() {
-        _ if cx.fade < 0.02 => {}
-        "applications" => screens::applications::show(&mut cx, dash, &mut root, &layout, detail),
-        "cards" => screens::cards::show(&mut cx, dash, &mut root, &layout),
-        "compose" => screens::compose::show(&mut cx, dash, &mut root, &layout),
-        "site" => screens::site::show(&mut cx, dash, &mut root, &layout),
-        "publish" => screens::publish::show(&mut cx, dash, &mut root, &layout),
-        "analytics" => screens::analytics::show(&mut cx, dash, &mut root, &layout),
-        _ => screens::overview::show(&mut cx, dash, &mut root, &layout),
+    cx.fade = 1.0 - ctx.animate_bool_with_time(Id::new("dialog-open"), tree["dialog"].is_object(), 0.25);
+    let mut draw = view::Draw { st: &mut dash.ui, out: vec![] };
+    let header = rect_of(&layout["header"]);
+    if tree.is_null() {
+        // The script could not build the screen; say why, in place of the screen.
+        let why = script.problem(&function).unwrap_or_else(|| format!("{function}() gave no answer"));
+        ui::header(&mut cx, &mut root, header, "glass.rn", "The script could not build this screen.", |_, _| {});
+        let rect = Rect::from_min_max(pos2(header.left() - 6.0, header.bottom() + 14.0), screen.max - egui::vec2(18.0, 18.0));
+        cx.panel(&mut root, "problem", rect, 24.0, |cx, ui| {
+            ui::section_title(cx, ui, "wand", &format!("{function}() failed"), ui::rgb([1.0, 0.36, 0.34]));
+            ui::paragraph(ui, &why, 13.5, cx.theme.soft);
+        });
+    } else if cx.fade >= 0.02 {
+        ui::header(&mut cx, &mut root, header, &text(&tree["title"]), &text(&tree["subtitle"]), |cx, ui| view::tools(cx, ui, &mut draw, &tree["tools"]));
+        view::nodes(&mut cx, &mut root, &mut draw, &tree["nodes"]);
     }
-    screens::cards::dialog(&mut cx, dash, &ctx, rect_of(&layout["dialog"]));
+    if tree["dialog"].is_object() {
+        view::dialog(&mut cx, &ctx, &mut draw, &tree["dialog"]);
+    }
+    // Clicks become actions; the app carries them out.
+    let asked = std::mem::take(&mut draw.out);
+    for action in &asked {
+        act::run(dash, action);
+    }
     toasts(&mut cx, dash, &ctx);
     // Soap bubbles drift in front of everything; text stays on top of them.
     for b in scene["bubbles"].as_array().map(|b| b.as_slice()).unwrap_or(&[]).iter().take(12) {

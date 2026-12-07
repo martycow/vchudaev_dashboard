@@ -5,7 +5,6 @@ use crate::model::{Card, JobApplication, Store};
 use crate::script::GlassScript;
 use crate::shell::{self, RepoStatus};
 use bevy::prelude::Resource;
-use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -30,27 +29,18 @@ pub struct Toast {
 
 #[derive(Default)]
 pub struct AppsUi {
-    pub filter: usize,
-    pub query: String,
+    /// The application in the editor, as it was when it was opened. The typed fields live in `Dash::ui`.
     pub draft: Option<JobApplication>,
 }
 
 #[derive(Default)]
 pub struct CardsUi {
-    pub kind: String,
-    pub query: String,
     pub draft: Option<Card>,
-    pub tags: String,
-    pub confirm_delete: bool,
     pub opened: f64,
 }
 
 #[derive(Default)]
 pub struct ComposeUi {
-    pub target: String,
-    pub need: String,
-    pub include_private: bool,
-    pub output: String,
     pub busy: bool,
     pub started: f64,
 }
@@ -59,25 +49,15 @@ pub struct ComposeUi {
 pub struct SiteUi {
     pub doc: Option<crate::site::SiteDoc>,
     pub error: Option<String>,
-    pub section: String,
-    pub edits: HashMap<String, String>,
-    pub open: BTreeSet<String>,
     pub report: String,
     pub building: bool,
 }
 
 #[derive(Default)]
 pub struct PublishUi {
-    pub skipped: BTreeSet<(String, String)>,
-    pub message: HashMap<String, String>,
     pub confirm: Option<String>,
     pub pushing: Option<String>,
     pub regenerating: bool,
-}
-
-#[derive(Default)]
-pub struct AnalyticsUi {
-    pub metric: usize,
 }
 
 #[derive(Resource)]
@@ -105,7 +85,9 @@ pub struct Dash {
     pub compose: ComposeUi,
     pub site: SiteUi,
     pub publish: PublishUi,
-    pub analytics: AnalyticsUi,
+    /// Everything the script's controls hold: search text, chosen tabs, the fields of the
+    /// editors. The script reads it as `data.ui` and names a key in a node's `bind`.
+    pub ui: serde_json::Map<String, serde_json::Value>,
 }
 
 fn system_is_dark() -> bool {
@@ -140,8 +122,16 @@ impl Dash {
             compose: ComposeUi::default(),
             site: SiteUi::default(),
             publish: PublishUi::default(),
-            analytics: AnalyticsUi::default(),
+            ui: Default::default(),
         }
+    }
+
+    pub fn text(&self, key: &str) -> String {
+        self.ui.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
+    }
+
+    pub fn flag(&self, key: &str) -> bool {
+        self.ui.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
     }
 
     pub fn go(&mut self, section: &str) {
@@ -195,12 +185,14 @@ impl Dash {
             match msg {
                 Msg::Toast(text, error) => self.toast(text, error),
                 Msg::Repos(repos) => self.repos = repos,
-                Msg::ComposeDelta(text) => self.compose.output = text,
+                Msg::ComposeDelta(text) => {
+                    self.ui.insert("compose.output".into(), text.into());
+                }
                 Msg::ComposeDone(result) => {
                     self.compose.busy = false;
                     match result {
                         Ok(text) => {
-                            self.compose.output = text;
+                            self.ui.insert("compose.output".into(), text.into());
                             self.toast("The draft is ready. Read it, then save it to the file.", false);
                         }
                         Err(e) => self.toast(e, true),

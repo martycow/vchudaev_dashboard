@@ -1,6 +1,6 @@
 //! vchudaev Dashboard, Glass edition. The logic is the main app's own Rust modules, pulled in by
 //! path; this crate adds a different face: a glass shader (Bevy) and a Rune script that decides
-//! the theme, the layout and the motion.
+//! the theme, the layout, the motion and what every screen shows.
 #![allow(dead_code)]
 
 #[path = "../../../src/ai.rs"]
@@ -20,13 +20,15 @@ mod shell;
 #[path = "../../../src/site.rs"]
 mod site;
 
+mod act;
 mod app;
+mod feed;
 mod frame;
 mod glass;
 mod icons;
-mod screens;
 mod script;
 mod ui;
+mod view;
 
 fn main() {
     frame::run();

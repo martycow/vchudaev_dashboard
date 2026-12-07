@@ -1,0 +1,394 @@
+//! What a click can ask for. glass.rn attaches an action to a node, like ["go", "cards"] or
+//! ["apps.save"]; this module carries it out through the core. The rules that protect data
+//! live here, not in the script: a push needs a confirmed question first, a card goes to the
+//! Trash only after a second click.
+
+use crate::app::{Dash, Msg};
+use crate::model::Card;
+use serde_json::Value;
+
+fn arg(action: &Value, i: usize) -> String {
+    action[i].as_str().map(String::from).unwrap_or_else(|| if action[i].is_null() { String::new() } else { action[i].to_string() })
+}
+
+/// Opens the application editor on a row.
+pub fn open_application(dash: &mut Dash, row: crate::model::JobApplication) {
+    for (key, value) in [("company", &row.company), ("role", &row.role), ("location", &row.location), ("stage", &row.stage), ("applied", &row.applied), ("due", &row.due), ("next_step", &row.next_step), ("notes", &row.notes)] {
+        dash.ui.insert(format!("app.{key}"), value.clone().into());
+    }
+    dash.apps.draft = Some(row);
+}
+
+/// Opens the card editor on a card, or on a new one.
+pub fn open_card(dash: &mut Dash, id: Option<&str>) {
+    let card = match id {
+        Some(id) => dash.store.card(id).cloned(),
+        None if std::env::var("GLASS_SNAPSHOT").is_ok() => dash.store.cards.first().cloned(),
+        None => Some(Card::new()),
+    };
+    let Some(card) = card else { return };
+    for (key, value) in [("title", &card.title), ("org", &card.org), ("period", &card.period), ("body", &card.body), ("type", &card.r#type)] {
+        dash.ui.insert(format!("card.{key}"), value.clone().into());
+    }
+    dash.ui.insert("card.tags".into(), card.tags.join(", ").into());
+    dash.ui.insert("card.private".into(), card.private.into());
+    dash.ui.insert("card.confirm".into(), false.into());
+    dash.cards.draft = Some(card);
+    dash.cards.opened = dash.now;
+}
+
+pub fn run(dash: &mut Dash, action: &Value) {
+    let name = arg(action, 0);
+    match name.as_str() {
+        // Several actions from one click.
+        "do" => {
+            for a in action[1].as_array().cloned().unwrap_or_default() {
+                run(dash, &a);
+            }
+        }
+        "go" => dash.go(&arg(action, 1)),
+        "set" => {
+            dash.ui.insert(arg(action, 1), action[2].clone());
+        }
+        "unset" => {
+            dash.ui.remove(&arg(action, 1));
+        }
+        "toast" => dash.toast(arg(action, 1), action[2] == true),
+        "reload" => {
+            dash.reload();
+            dash.toast("Everything is read again.", false);
+        }
+
+        "apps.new" => {
+            let row = dash.store.new_application();
+            let saved = dash.store.save_applications();
+            dash.report(saved, &format!("Application #{} is added. Fill it in.", row.number));
+            dash.ui.insert("apps.filter".into(), 0.into());
+            open_application(dash, row);
+        }
+        "apps.open" => {
+            let number = action[1].as_u64().unwrap_or(0) as u32;
+            if dash.apps.draft.as_ref().is_some_and(|d| d.number == number) {
+                dash.apps.draft = None;
+            } else if let Some(row) = dash.store.applications.rows.iter().find(|r| r.number == number).cloned() {
+                open_application(dash, row);
+            }
+        }
+        "apps.close" => dash.apps.draft = None,
+        "apps.save" => {
+            let Some(mut draft) = dash.apps.draft.take() else { return };
+            draft.company = dash.text("app.company");
+            draft.role = dash.text("app.role");
+            draft.location = dash.text("app.location");
+            draft.stage = dash.text("app.stage");
+            draft.applied = dash.text("app.applied");
+            draft.due = dash.text("app.due");
+            draft.next_step = dash.text("app.next_step");
+            draft.notes = dash.text("app.notes");
+            if draft.company.trim().is_empty() {
+                dash.toast("An application needs a company.", true);
+                dash.apps.draft = Some(draft);
+                return;
+            }
+            if let Some(row) = dash.store.applications.rows.iter_mut().find(|r| r.number == draft.number) {
+                *row = draft.clone();
+            }
+            let saved = dash.store.save_applications();
+            dash.report(saved, &format!("Saved #{} ({}).", draft.number, draft.company));
+        }
+
+        "cards.open" => {
+            let id = arg(action, 1);
+            open_card(dash, if id.is_empty() { None } else { Some(&id) });
+        }
+        "cards.close" => dash.cards.draft = None,
+        "cards.save" => {
+            let Some(mut card) = dash.cards.draft.take() else { return };
+            card.title = dash.text("card.title");
+            card.org = dash.text("card.org");
+            card.period = dash.text("card.period");
+            card.body = dash.text("card.body");
+            card.r#type = dash.text("card.type");
+            card.private = dash.flag("card.private");
+            card.tags = dash.text("card.tags").split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+            if card.title.trim().is_empty() {
+                dash.toast("A card needs a title.", true);
+                dash.cards.draft = Some(card);
+                return;
+            }
+            let result = if card.id.is_empty() { dash.store.add_card(&card).map(|c| c.id) } else { dash.store.update_card(&card).map(|_| card.id.clone()) };
+            match result {
+                Ok(id) => dash.toast(format!("Saved the card {id}."), false),
+                Err(e) => {
+                    dash.toast(e, true);
+                    dash.cards.draft = Some(card);
+                }
+            }
+        }
+        "cards.delete" => {
+            // The first click only asks; the card moves on the second one.
+            if !dash.flag("card.confirm") {
+                dash.ui.insert("card.confirm".into(), true.into());
+                return;
+            }
+            if let Some(card) = dash.cards.draft.take() {
+                let result = dash.store.delete_card(&card.id);
+                dash.report(result, &format!("{}.md is in the Trash.", card.id));
+            }
+        }
+
+        "compose.pick" => {
+            dash.ui.insert("compose.target".into(), arg(action, 1).into());
+            dash.ui.remove("compose.output");
+        }
+        "compose.run" => {
+            let Some(t) = dash.store.settings.target(&dash.text("compose.target")).cloned() else { return };
+            if dash.compose.busy {
+                return;
+            }
+            dash.store.reload_cards();
+            let include_private = dash.flag("compose.private") || t.include_private;
+            let current = dash.store.read_target(&t);
+            let cards = dash.store.cards_for_prompt(include_private);
+            let user = crate::ai::user_prompt(&t, &dash.text("compose.need"), current.as_deref(), &cards);
+            let system = crate::ai::system_prompt(&dash.store.settings.style_guide);
+            let settings = dash.store.settings.clone();
+            let tx = dash.tx.clone();
+            dash.compose.busy = true;
+            dash.compose.started = dash.now;
+            dash.ui.remove("compose.output");
+            std::thread::spawn(move || {
+                let live = tx.clone();
+                let result = crate::ai::complete(&settings, &system, &user, &mut |so_far| {
+                    let _ = live.send(Msg::ComposeDelta(so_far.to_string()));
+                });
+                let _ = tx.send(Msg::ComposeDone(result.map(|text| crate::ai::strip_fences(&text))));
+            });
+        }
+        "compose.save" => {
+            let Some(t) = dash.store.settings.target(&dash.text("compose.target")).cloned() else { return };
+            let text = dash.text("compose.output");
+            if text.is_empty() || dash.compose.busy {
+                return;
+            }
+            let result = dash.store.write_target(&t, &text);
+            dash.report(result, &format!("Wrote {}/{}.", t.repo, t.path));
+            dash.refresh_repos();
+        }
+
+        // ["site.set", path, "text" | "number" | "list"]: the new text waits in ui["site.edit.<path>"].
+        "site.set" | "site.set_bool" => {
+            let path = arg(action, 1);
+            let value = if name == "site.set_bool" {
+                Some(Value::Bool(action[2] == true))
+            } else {
+                let key = format!("site.edit.{path}");
+                let typed = dash.text(&key);
+                dash.ui.remove(&key);
+                match arg(action, 2).as_str() {
+                    "number" => typed.trim().parse::<i64>().map(Value::from).ok().or_else(|| typed.trim().parse::<f64>().ok().map(Value::from)),
+                    "list" => Some(Value::Array(typed.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(|x| Value::String(x.to_string())).collect())),
+                    _ => Some(Value::String(typed)),
+                }
+            };
+            let Some(value) = value else {
+                dash.toast("That is not a number.", true);
+                return;
+            };
+            let result = (|| {
+                let doc = dash.site.doc.as_mut().ok_or("The site is not loaded.")?;
+                crate::site::set(&mut doc.json, &path, value)?;
+                doc.save()?;
+                Ok::<Vec<String>, String>(crate::site::check(&dash.store.settings, &doc.json))
+            })();
+            match result {
+                Ok(problems) => {
+                    dash.store.written.entry("site".into()).or_default().insert(crate::site::CONTENT.into());
+                    if problems.is_empty() {
+                        dash.toast(format!("Set {path}."), false);
+                    } else {
+                        dash.toast(format!("Saved, but check this: {}", problems[0]), true);
+                    }
+                }
+                Err(e) => {
+                    dash.toast(e, true);
+                    dash.site.doc = None;
+                }
+            }
+            dash.refresh_repos();
+        }
+        "site.check" | "site.build" => {
+            let problems = dash.site.doc.as_ref().map(|d| crate::site::check(&dash.store.settings, &d.json)).unwrap_or_default();
+            dash.site.report = if problems.is_empty() { "The settings and pages look good.".to_string() } else { format!("Problems:\n- {}", problems.join("\n- ")) };
+            if name == "site.build" && !dash.site.building {
+                dash.site.building = true;
+                let settings = dash.store.settings.clone();
+                let tx = dash.tx.clone();
+                let head = dash.site.report.clone();
+                std::thread::spawn(move || {
+                    let tail = match crate::site::build(&settings) {
+                        Ok(log) => format!("The build passed.\n{log}"),
+                        Err(e) => e,
+                    };
+                    let _ = tx.send(Msg::SiteBuilt(format!("{head}\n\n{tail}")));
+                });
+            }
+        }
+
+        "publish.refresh" => dash.refresh_repos(),
+        "publish.regen" => {
+            if dash.publish.regenerating {
+                return;
+            }
+            dash.publish.regenerating = true;
+            let settings = dash.store.settings.clone();
+            let files = dash.store.resume_files();
+            let tx = dash.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Regenerated(crate::mcp::regenerate(&settings, &files)));
+            });
+        }
+        // The question before a push. Nothing leaves the machine here.
+        "publish.ask" => {
+            if dash.publish.pushing.is_none() {
+                dash.publish.confirm = Some(arg(action, 1));
+            }
+        }
+        "publish.cancel" => dash.publish.confirm = None,
+        // The push itself. It runs only for the repository whose question is on screen.
+        "publish.push" => {
+            let kind = arg(action, 1);
+            if dash.publish.confirm.as_deref() != Some(kind.as_str()) || dash.publish.pushing.is_some() {
+                return;
+            }
+            dash.publish.confirm = None;
+            let Some(repo) = dash.repos.iter().find(|r| r.kind == kind) else { return };
+            let files: Vec<String> = repo.changed.iter().map(|f| f.path.clone()).filter(|p| !dash.flag(&format!("publish.skip.{kind}/{p}"))).collect();
+            let message = dash.text(&format!("publish.msg.{kind}"));
+            if files.is_empty() || message.trim().is_empty() {
+                dash.toast("Choose files and write a commit message first.", true);
+                return;
+            }
+            dash.publish.pushing = Some(kind.clone());
+            dash.ui.remove(&format!("publish.msg.{kind}"));
+            let path = dash.store.settings.repo_path(&kind);
+            let tx = dash.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Published(crate::shell::publish(&path, &files, &message, true)));
+            });
+        }
+        other => dash.toast(format!("glass.rn asked for an unknown action: {other}"), true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::script::{GlassScript, text};
+    use serde_json::json;
+
+    /// Every node of a tree with this kind.
+    fn find<'a>(tree: &'a Value, kind: &str, out: &mut Vec<&'a Value>) {
+        match tree {
+            Value::Array(a) => a.iter().for_each(|x| find(x, kind, out)),
+            Value::Object(o) => {
+                if tree["kind"] == kind {
+                    out.push(tree);
+                }
+                o.values().for_each(|x| find(x, kind, out));
+            }
+            _ => {}
+        }
+    }
+
+    fn all<'a>(tree: &'a Value, kind: &str) -> Vec<&'a Value> {
+        let mut out = vec![];
+        find(tree, kind, &mut out);
+        out
+    }
+
+    fn screen(script: &GlassScript, dash: &mut Dash, section: &str, detail: f32) -> Value {
+        let function = if section == "overview" { "overview".to_string() } else { format!("screen_{section}") };
+        let tree = script.view(&function, crate::feed::build(section, dash, 2.0, detail), 1320.0, 860.0);
+        assert!(!tree.is_null(), "{section}: {:?}", script.problem(&function));
+        tree
+    }
+
+    /// The real data, the real script, and actions that only read: the whole path from a click
+    /// to the next picture, without a window. Nothing here writes a file.
+    #[test]
+    fn actions_change_what_the_script_shows() {
+        let script = GlassScript::load(std::path::PathBuf::from("/nonexistent/glass.rn"));
+        let mut dash = Dash::new();
+        for section in crate::app::SECTIONS {
+            let tree = screen(&script, &mut dash, section, 0.0);
+            assert!(!text(&tree["title"]).is_empty() && tree["nodes"].as_array().is_some_and(|n| !n.is_empty()), "{section}");
+        }
+
+        // Applications: the filter, then a click on a row opens the editor with that row's values.
+        let Some(row) = dash.store.applications.rows.last().cloned() else { return };
+        let active = all(&screen(&script, &mut dash, "applications", 0.0), "row").len();
+        run(&mut dash, &json!(["set", "apps.filter", 1]));
+        let every = all(&screen(&script, &mut dash, "applications", 0.0), "row").len();
+        assert_eq!(every, dash.store.applications.rows.len());
+        assert!(active <= every);
+        run(&mut dash, &json!(["apps.open", row.number]));
+        assert_eq!(dash.text("app.company"), row.company);
+        let tree = screen(&script, &mut dash, "applications", 1.0);
+        assert_eq!(tree["nodes"].as_array().unwrap().len(), 2, "the editor is on screen");
+        assert_eq!(all(&tree, "row").iter().filter(|r| r["selected"].is_array()).count(), 1);
+        run(&mut dash, &json!(["set", "app.stage", "interview"]));
+        let tree = screen(&script, &mut dash, "applications", 1.0);
+        let lit: Vec<String> = all(&tree, "stage").iter().filter(|c| c["strong"] == true).map(|c| text(&c["stage"])).collect();
+        assert_eq!(lit, ["interview"]);
+        // A second click on the same row closes the editor; the stored row was never touched.
+        run(&mut dash, &json!(["apps.open", row.number]));
+        assert!(dash.apps.draft.is_none());
+        assert_eq!(dash.store.applications.rows.last().unwrap().stage, row.stage);
+
+        // Cards: the dialog opens on a card; Trash only asks on the first click.
+        if let Some(card) = dash.store.cards.first().cloned() {
+            let cards = dash.store.cards.len();
+            run(&mut dash, &json!(["cards.open", card.id]));
+            let tree = screen(&script, &mut dash, "cards", 0.0);
+            assert!(tree["dialog"].is_object());
+            assert_eq!(dash.text("card.title"), card.title);
+            run(&mut dash, &json!(["cards.delete"]));
+            assert!(dash.cards.draft.is_some() && dash.store.cards.len() == cards, "one click does not delete");
+            let tree = screen(&script, &mut dash, "cards", 0.0);
+            assert!(all(&tree["dialog"], "button").iter().any(|b| text(&b["text"]) == "Really move to Trash?"));
+            run(&mut dash, &json!(["cards.close"]));
+            assert!(screen(&script, &mut dash, "cards", 0.0)["dialog"].is_null());
+        }
+
+        // Site: pick a section, open a list item, run the check (it reads only).
+        if screen(&script, &mut dash, "site", 0.0)["nodes"].as_array().unwrap().len() == 2 {
+            let doc = dash.site.doc.as_ref().unwrap().json.clone();
+            if let Some((key, _)) = doc.as_object().unwrap().iter().find(|(_, v)| v.as_array().is_some_and(|a| a.first().is_some_and(|x| x.is_object()))) {
+                run(&mut dash, &json!(["set", "site.section", key]));
+                let closed = all(&screen(&script, &mut dash, "site", 0.0), "field").len();
+                run(&mut dash, &json!(["set", format!("site.open.{key}[0]"), true]));
+                let open = all(&screen(&script, &mut dash, "site", 0.0), "field").len();
+                assert!(open > closed, "an open item shows its fields");
+            }
+            run(&mut dash, &json!(["site.check"]));
+            assert_eq!(all(&screen(&script, &mut dash, "site", 0.0), "well").len(), 1);
+        }
+
+        // Publish: a push without the question does nothing; the question shows the second step.
+        dash.repos = vec![crate::shell::RepoStatus { kind: "site".into(), path: "/tmp/vchudaev_site".into(), exists: true, branch: "main".into(), changed: vec![crate::shell::ChangedFile { code: " M".into(), path: "a.txt".into() }], ..Default::default() }];
+        run(&mut dash, &json!(["set", "publish.msg.site", "Update"]));
+        run(&mut dash, &json!(["publish.push", "site"]));
+        assert!(dash.publish.pushing.is_none(), "no push without the question");
+        run(&mut dash, &json!(["publish.ask", "site"]));
+        let tree = screen(&script, &mut dash, "publish", 0.0);
+        let words: Vec<String> = all(&tree, "button").iter().map(|b| text(&b["text"])).collect();
+        assert!(words.iter().any(|w| w == "Yes, push 1 file to public GitHub"), "{words:?}");
+        run(&mut dash, &json!(["publish.cancel"]));
+        assert!(dash.publish.confirm.is_none());
+
+        // An action the app does not know is reported, not ignored.
+        run(&mut dash, &json!(["fly.away"]));
+        assert!(dash.toasts.last().is_some_and(|t| t.error));
+    }
+}

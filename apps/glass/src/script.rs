@@ -29,6 +29,8 @@ pub struct GlassScript {
     /// The last failure of each function, for the screen to show.
     problems: Mutex<HashMap<String, String>>,
     cache: Mutex<HashMap<String, Value>>,
+    /// The last screen each function built, and the input it was built from.
+    views: Mutex<HashMap<String, (String, Value)>>,
 }
 
 fn math() -> Result<Module, rune::ContextError> {
@@ -97,7 +99,7 @@ impl GlassScript {
         }
         let origin = if loaded.is_some() { path.to_string_lossy().to_string() } else { "built-in".to_string() };
         let (runtime, unit) = loaded.unwrap_or_else(|| compile("glass.rn", BUILTIN).expect("the built-in glass.rn compiles"));
-        GlassScript { runtime, unit, path, origin, warning, modified, last_check: 0.0, generation: 0, complained: Mutex::default(), problems: Mutex::default(), cache: Mutex::default() }
+        GlassScript { runtime, unit, path, origin, warning, modified, last_check: 0.0, generation: 0, complained: Mutex::default(), problems: Mutex::default(), cache: Mutex::default(), views: Mutex::default() }
     }
 
     /// Looks at the file twice a second and reloads it after a save. Returns a line for a toast.
@@ -140,6 +142,20 @@ impl GlassScript {
                 None
             }
         }
+    }
+
+    /// Asks a screen function for its tree. The same data gives the same tree, so the script
+    /// runs again only when something changed.
+    pub fn view(&self, function: &str, data: Value, w: f64, h: f64) -> Value {
+        let input = format!("{w}x{h} {data}");
+        if let Some((_, tree)) = self.views.lock().ok().and_then(|v| v.get(function).filter(|(old, _)| *old == input).cloned()) {
+            return tree;
+        }
+        let tree = self.call(function, (to_rune(data), w, h)).unwrap_or(Value::Null);
+        if let Ok(mut views) = self.views.lock() {
+            views.insert(function.to_string(), (input, tree.clone()));
+        }
+        tree
     }
 
     /// Why the last call of `name` failed, if it did.
@@ -230,10 +246,13 @@ mod tests {
     #[test]
     fn overview_is_built_by_the_script() {
         let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
-        let view = s.call("overview", (to_rune(sample()), 1320.0, 860.0));
+        let mut data = sample();
+        data["ui"] = serde_json::json!({});
+        let view = s.call("overview", (to_rune(data.clone()), 1320.0, 860.0));
         assert!(view.is_some(), "{:?}", s.problem("overview"));
         let view = view.unwrap();
         assert!(text(&view["title"]).contains("morning"));
+        assert_eq!(view["tools"][0]["on"][0], "reload");
         let nodes = view["nodes"].as_array().unwrap();
         assert_eq!(nodes.iter().filter(|n| n["kind"] == "stat").count(), 5);
         let panels: Vec<&Value> = nodes.iter().filter(|n| n["kind"] == "panel").collect();
@@ -241,28 +260,239 @@ mod tests {
         for n in nodes {
             assert_eq!(n["rect"].as_array().map(|r| r.len()), Some(4), "{n}");
         }
+        // A panel is its title, then a scrolling list (or a chart that fills it).
+        let body = |p: &Value| p["items"][1]["items"].as_array().cloned().unwrap_or_default();
+        assert_eq!(text(&panels[0]["items"][0]["text"]), "Pipeline");
         // Two stages have applications, so two bars; the empty stage is filtered out.
-        let bars = panels[0]["items"].as_array().unwrap();
+        let bars = body(panels[0]);
         assert_eq!(bars.len(), 2);
         assert_eq!(text(&bars[1]["label"]), "Rejected");
         let share = num(&bars[1]["share"], 0.0);
         assert!(share > 0.3 && share < 19.0 / 21.0, "the bar is still growing: {share}");
-        assert_eq!(text(&panels[1]["items"][0]["sub"]), "Engineer");
-        assert_eq!(text(&panels[2]["items"][0]["kind"]), "chart");
-        assert_eq!(text(&panels[3]["items"][1]["right"]), "64 changed");
-        assert_eq!(text(&panels[3]["go"]), "publish");
+        let next = body(panels[1]);
+        assert_eq!(text(&next[0]["sub"]), "Engineer");
+        assert_eq!(next[0]["on"], serde_json::json!(["go", "applications"]));
+        assert_eq!(text(&panels[2]["items"][1][0]["kind"]), "chart");
+        let repos = body(panels[3]);
+        assert_eq!(text(&repos[1]["right"]), "64 changed");
+        assert_eq!(repos[1]["on"][1], "publish");
         // Nothing to show: every panel says so instead of staying empty.
-        let mut empty = sample();
-        empty["pipeline"] = serde_json::json!([]);
-        empty["total"] = 0.into();
-        empty["next"] = serde_json::json!([]);
-        empty["traffic"] = serde_json::json!([]);
-        empty["repos"] = serde_json::json!([]);
-        empty["repos_ready"] = false.into();
-        let view = s.call("overview", (to_rune(empty), 1320.0, 860.0)).unwrap();
+        data["pipeline"] = serde_json::json!([]);
+        data["total"] = 0.into();
+        data["next"] = serde_json::json!([]);
+        data["traffic"] = serde_json::json!([]);
+        data["repos"] = serde_json::json!([]);
+        data["repos_ready"] = false.into();
+        let view = s.call("overview", (to_rune(data), 1320.0, 860.0)).unwrap();
         for p in view["nodes"].as_array().unwrap().iter().filter(|n| n["kind"] == "panel") {
-            assert_eq!(text(&p["items"][0]["kind"]), "text", "{p}");
+            assert_eq!(text(&body(p)[0]["kind"]), "text", "{p}");
         }
+    }
+
+    /// Every node of a tree, however deep.
+    fn walk<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            Value::Object(o) => {
+                out.push(v);
+                o.values().for_each(|x| walk(x, out));
+            }
+            _ => {}
+        }
+    }
+
+    fn find<'a>(tree: &'a Value, kind: &str) -> Vec<&'a Value> {
+        let mut all = vec![];
+        walk(tree, &mut all);
+        all.into_iter().filter(|n| n["kind"] == kind).collect()
+    }
+
+    fn screen(s: &GlassScript, name: &str, data: Value) -> Value {
+        let tree = s.call(name, (to_rune(data), 1320.0, 860.0));
+        assert!(tree.is_some(), "{name}: {:?}", s.problem(name));
+        let tree = tree.unwrap();
+        assert!(!text(&tree["title"]).is_empty(), "{name}");
+        for n in tree["nodes"].as_array().unwrap() {
+            assert_eq!(n["rect"].as_array().map(|r| r.len()), Some(4), "{name}: {n}");
+        }
+        tree
+    }
+
+    #[test]
+    fn applications_screen_filters_and_edits() {
+        let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
+        let row = |n: u32, stage: &str, active: bool, hit: bool| serde_json::json!({"number": n, "company": format!("Co {n}"), "role": "", "location": "Tokyo", "stage": stage, "applied": "2026-12-01", "due": if n == 3 { "2026-12-09" } else { "" }, "late": n == 3, "active": active, "hit": hit});
+        let mut data = serde_json::json!({
+            "since": 2.0, "ui": {}, "rows": [row(3, "applied", true, true), row(2, "rejected", false, true), row(1, "interview", true, false)],
+            "total": 3, "active": 2, "editing": -1, "detail": 0.0, "stages": ["applied", "interview", "offer"], "history": [],
+        });
+        let tree = screen(&s, "screen_applications", data.clone());
+        assert_eq!(text(&tree["subtitle"]), "2 active of 3");
+        // Active rows that match the search: only #3. Its location stands in for the missing role.
+        let rows = find(&tree, "row");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(text(&rows[0]["sub"]), "Tokyo");
+        assert_eq!(rows[0]["on"], serde_json::json!(["apps.open", 3]));
+        assert_eq!(text(&rows[0]["extra"]["text"]), "2026-12-09");
+        data["ui"]["apps.filter"] = 2.into();
+        assert_eq!(text(&find(&screen(&s, "screen_applications", data.clone()), "row")[0]["title"]), "Co 2");
+        data["ui"]["apps.filter"] = 1.into();
+        assert_eq!(find(&screen(&s, "screen_applications", data.clone()), "row").len(), 2);
+        // Nothing matches: the list says so.
+        data["rows"] = serde_json::json!([]);
+        assert_eq!(find(&screen(&s, "screen_applications", data.clone()), "empty").len(), 1);
+        // The editor: fields bound to the app's values, one chip per stage, Save off without a company.
+        data["rows"] = serde_json::json!([row(3, "applied", true, true)]);
+        data["editing"] = 3.into();
+        data["detail"] = 1.0.into();
+        data["ui"] = serde_json::json!({"app.company": "  ", "app.stage": "interview"});
+        data["history"] = serde_json::json!([{"field": "stage", "old": "", "new": "applied", "at": "2026-12-01", "source": "app"}]);
+        let tree = screen(&s, "screen_applications", data.clone());
+        assert_eq!(tree["nodes"].as_array().unwrap().len(), 2);
+        assert_eq!(find(&tree, "field").len(), 7);
+        let stages = find(&tree, "stage");
+        assert_eq!(stages.len(), 3);
+        assert_eq!(stages.iter().filter(|c| c["strong"] == true).count(), 1);
+        let save = find(&tree, "button").into_iter().find(|b| b["text"] == "Save").unwrap();
+        assert_eq!(save["enabled"], false);
+        assert!(find(&tree, "text").iter().any(|t| text(&t["text"]) == "stage: — → applied"));
+        data["ui"]["app.company"] = "Nintendo".into();
+        let tree = screen(&s, "screen_applications", data);
+        assert_eq!(find(&tree, "button").into_iter().find(|b| b["text"] == "Save").unwrap()["enabled"], true);
+        assert_eq!(rect_like(&tree["nodes"][0]["rect"])[2] < 700.0, true, "the list makes room for the editor");
+    }
+
+    fn rect_like(v: &Value) -> [f32; 4] {
+        nums(v, [0.0; 4])
+    }
+
+    #[test]
+    fn cards_screen_and_its_dialog() {
+        let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
+        let card = |id: &str, kind: &str, private: bool, hit: bool| serde_json::json!({"id": id, "title": id.to_uppercase(), "kind": kind, "private": private, "sub": "", "hit": hit});
+        let mut data = serde_json::json!({
+            "since": 2.0, "ui": {}, "kinds": ["identity", "skill", "story"],
+            "cards": [card("a", "skill", false, true), card("b", "skill", true, true), card("c", "story", false, false)],
+            "open": false, "draft_id": "", "dialog_age": 0.0,
+        });
+        let tree = screen(&s, "screen_cards", data.clone());
+        assert_eq!(text(&tree["subtitle"]), "3 facts · 1 private");
+        // All, Skills and Story; no pill for a type without cards.
+        let pills = find(&tree, "pill");
+        assert_eq!(pills.iter().map(|p| text(&p["text"])).collect::<Vec<_>>(), ["All  3", "Skills  2", "Story  1"]);
+        let tiles = find(&tree, "grid")[0]["tiles"].as_array().unwrap().clone();
+        assert_eq!(tiles.len(), 2, "the card that the search misses is gone");
+        assert_eq!(text(&tiles[0]["sub"]), "Skills");
+        assert!(tiles[0]["chip"].is_null() && tiles[1]["chip"].is_object());
+        assert!(tree["dialog"].is_null());
+        data["ui"]["cards.kind"] = "story".into();
+        assert_eq!(find(&screen(&s, "screen_cards", data.clone()), "grid")[0]["tiles"].as_array().unwrap().len(), 0);
+        // The dialog springs in: small and clear at first, full size at the end.
+        data["open"] = true.into();
+        data["draft_id"] = "a".into();
+        data["ui"] = serde_json::json!({"card.title": "A", "card.type": "skill"});
+        let early = screen(&s, "screen_cards", data.clone());
+        data["dialog_age"] = 1.0.into();
+        let late = screen(&s, "screen_cards", data.clone());
+        assert!(num(&early["dialog"]["opacity"], 1.0) < 0.1 && num(&late["dialog"]["opacity"], 0.0) > 0.99);
+        assert!(rect_like(&early["dialog"]["rect"])[2] < rect_like(&late["dialog"]["rect"])[2]);
+        assert_eq!(find(&late["dialog"], "chip").iter().filter(|c| c["strong"] == true).count(), 1);
+        // Trash asks first; a new card has no Trash button at all.
+        let trash = |tree: &Value| find(&tree["dialog"], "button").into_iter().find(|b| b["icon"] == "trash").cloned();
+        assert_eq!(text(&trash(&late).unwrap()["text"]), "Move to Trash");
+        data["ui"]["card.confirm"] = true.into();
+        assert_eq!(text(&trash(&screen(&s, "screen_cards", data.clone())).unwrap()["text"]), "Really move to Trash?");
+        data["draft_id"] = "".into();
+        assert!(trash(&screen(&s, "screen_cards", data)).is_none());
+    }
+
+    #[test]
+    fn compose_site_publish_and_analytics_build() {
+        let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
+        // Compose: the chosen target is lit, Save waits for text.
+        let mut data = serde_json::json!({"since": 2.0, "ui": {"compose.target": "site"}, "engine": "Claude", "busy": false, "elapsed": 0,
+            "targets": [{"id": "resume", "name": "Resume", "repo": "resume", "path": "a.md"}, {"id": "site", "name": "Site", "repo": "site", "path": "b.toml"}]});
+        let tree = screen(&s, "screen_compose", data.clone());
+        let rows = find(&tree, "row");
+        assert!(rows[0]["selected"].is_null() && rows[1]["selected"].is_array());
+        assert_eq!(text(&rows[1]["lead"]["icon"]), "globe");
+        let button = |tree: &Value, word: &str| find(tree, "button").into_iter().find(|b| text(&b["text"]).starts_with(word)).cloned().unwrap();
+        assert_eq!(button(&tree, "Save")["enabled"], false);
+        data["ui"]["compose.output"] = "text".into();
+        data["busy"] = true.into();
+        data["elapsed"] = 7.into();
+        let tree = screen(&s, "screen_compose", data);
+        assert_eq!(button(&tree, "Compose")["enabled"], false);
+        assert!(find(&tree, "text").iter().any(|t| text(&t["text"]) == "Writing… 7 s"));
+
+        // Site: tables, lists, switches, numbers and words all get the right control.
+        let content = serde_json::json!({
+            "hero": {"title": "Hello", "show": true, "size": 3, "tags": ["a", "b"]},
+            "pages": [{"slug": "story", "title": "Story"}, {"n": 1}],
+        });
+        let mut data = serde_json::json!({"since": 2.0, "ui": {"site.section": "hero"}, "loaded": true, "content": content, "keys": ["hero", "pages"], "error": "", "report": "", "building": false});
+        let tree = screen(&s, "screen_site", data.clone());
+        assert_eq!(find(&tree["nodes"][0], "row").iter().map(|r| text(&r["right"])).collect::<Vec<_>>(), ["", "2"]);
+        let fields = find(&tree["nodes"][1], "field");
+        assert_eq!(fields.iter().map(|f| text(&f["bind"])).collect::<Vec<_>>(), ["site.edit.hero.size", "site.edit.hero.tags", "site.edit.hero.title"]);
+        assert_eq!(fields[0]["commit"], serde_json::json!(["site.set", "hero.size", "number"]));
+        assert_eq!(text(&fields[0]["original"]), "3");
+        assert_eq!(text(&fields[1]["original"]), "a, b");
+        assert_eq!(find(&tree, "toggle")[0]["on"], serde_json::json!(["site.set_bool", "hero.show", false]));
+        data["ui"] = serde_json::json!({"site.section": "hero", "site.edit.hero.title": "Hi"});
+        assert!(find(&screen(&s, "screen_site", data.clone()), "field").iter().any(|f| text(&f["label"]).contains("press Return")));
+        // A list of tables: closed rows named by title, an open one shows its fields.
+        data["ui"] = serde_json::json!({"site.section": "pages", "site.open.pages[0]": true});
+        data["report"] = "Looks good.".into();
+        let tree = screen(&s, "screen_site", data.clone());
+        let items = find(&tree["nodes"][1], "row");
+        assert_eq!(items.iter().map(|r| text(&r["title"])).collect::<Vec<_>>(), ["Story", "#2"]);
+        assert_eq!(items[0]["on"], serde_json::json!(["set", "site.open.pages[0]", false]));
+        assert_eq!(find(&tree, "field").iter().map(|f| text(&f["bind"])).collect::<Vec<_>>(), ["site.edit.pages[0].slug", "site.edit.pages[0].title"]);
+        assert_eq!(find(&tree, "well").len(), 1);
+        data["loaded"] = false.into();
+        data["content"] = Value::Null;
+        data["error"] = "no file".into();
+        assert_eq!(text(&find(&screen(&s, "screen_site", data), "empty")[0]["text"]), "no file");
+
+        // Publish: the push button asks first, and the question names the public target.
+        let mut data = serde_json::json!({"since": 2.0, "ui": {"publish.msg.site": "Update", "publish.skip.site/b.txt": true}, "ready": true, "confirm": "", "pushing": "", "regenerating": false,
+            "repos": [
+                {"kind": "journey", "name": "vchudaev_journey", "exists": true, "branch": "main", "ahead": 0, "behind": 0, "public": false, "changed": []},
+                {"kind": "site", "name": "vchudaev_site", "exists": true, "branch": "main", "ahead": 1, "behind": 0, "public": true, "changed": [{"path": "a.txt", "code": "M"}, {"path": "b.txt", "code": "??"}]},
+            ]});
+        let tree = screen(&s, "screen_publish", data.clone());
+        assert_eq!(tree["nodes"].as_array().unwrap().len(), 2);
+        assert_eq!(find(&tree, "tick").iter().map(|t| t["value"] == true).collect::<Vec<_>>(), [true, false]);
+        let push = button(&tree, "Commit and push");
+        assert_eq!(text(&push["text"]), "Commit and push 1 file");
+        assert_eq!(push["on"], serde_json::json!(["publish.ask", "site"]));
+        assert_eq!(push["enabled"], true);
+        assert!(find(&tree, "button").iter().all(|b| b["on"][0] != "publish.push"), "no push without the question");
+        data["confirm"] = "site".into();
+        let tree = screen(&s, "screen_publish", data.clone());
+        let yes = button(&tree, "Yes");
+        assert_eq!(text(&yes["text"]), "Yes, push 1 file to public GitHub");
+        assert_eq!(yes["on"], serde_json::json!(["publish.push", "site"]));
+        data["confirm"] = "".into();
+        data["ui"]["publish.msg.site"] = " ".into();
+        assert_eq!(button(&screen(&s, "screen_publish", data), "Commit and push")["enabled"], false);
+
+        // Analytics: sums with thousands separators, the chosen line, a reading per day.
+        let mut data = serde_json::json!({"since": 0.3, "ui": {"analytics.metric": 2}, "days": [
+            {"date": "2026-12-05", "short": "12-05", "visits": 1000, "page_views": 1500, "requests": 20000},
+            {"date": "2026-12-06", "short": "12-06", "visits": 234, "page_views": 300, "requests": 5000}]});
+        let tree = screen(&s, "screen_analytics", data.clone());
+        assert_eq!(find(&tree, "stat").iter().map(|t| text(&t["value"])).collect::<Vec<_>>(), ["1,234", "1,800", "25,000", "234"]);
+        let plot = find(&tree, "plot")[0].clone();
+        assert_eq!(plot["values"], serde_json::json!([20000, 5000]));
+        assert_eq!(text(&plot["tips"][0]), "2026-12-05   20,000");
+        let reveal = num(&plot["reveal"], 0.0);
+        assert!(reveal > 0.1 && reveal < 1.0, "the line is still drawing: {reveal}");
+        data["days"] = serde_json::json!([]);
+        let tree = screen(&s, "screen_analytics", data);
+        assert_eq!(find(&tree, "empty").len(), 1);
+        assert_eq!(text(&find(&tree, "stat")[0]["value"]), "0");
     }
 
     #[test]

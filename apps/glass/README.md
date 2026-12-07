@@ -20,16 +20,20 @@ Bundle: `scripts/build_app.sh` writes `build/vchudaev Dashboard Glass.app`.
 - **Glass**: `src/glass.rs` + `src/glass.wgsl`. One fullscreen material draws the
   moving backdrop and up to 64 glass panes: rounded-rect SDF, lens refraction at
   the bezel, frost blur, chromatic split, rim light, sheen, shadow, pointer glow.
-- **UI**: egui draws text and controls on top (`src/ui.rs`, `src/screens/*`).
-  Each widget registers its pane with the glass layer every frame.
-- **Rune**: `scripts/glass.rn` decides the navigation, the theme of each section,
-  the layout numbers, springs, hover and press response, toasts and greetings.
-  It also builds the whole Overview screen from app data (`overview`: structs with
-  methods, an enum of panel items, closures and iterators) and runs the scene
-  (`scene`: a generator hands out soap bubbles, the colour clouds turn with time).
-  Rust only draws what the script describes.
-  The app reloads the file when it changes. A broken file falls back to the
-  built-in copy; a function that fails at run time shows its error on the screen.
+- **Rune**: `scripts/glass.rn` is the interface. It decides the navigation, the theme
+  of each section, where every panel sits, the springs and the scene (soap bubbles
+  from a generator, colour clouds that turn with time), and it builds all seven
+  screens: each `screen_*` function gets the app's data and returns a tree of
+  panels, rows, fields and buttons. The comment block "Building blocks of a
+  screen" in the script lists every node and every action.
+- **Rust draws and acts**: `src/feed.rs` hands the data to the script,
+  `src/view.rs` draws the tree as glass and text (egui on top of the shader),
+  `src/act.rs` carries out the actions that clicks ask for. The values of
+  controls (search text, chosen tabs, editor fields) live in one map that the
+  script reads as `data.ui`.
+- The app reloads the script when the file changes. A file that does not compile
+  falls back to the built-in copy; a function that fails at run time shows its
+  error in place of the screen. A screen is rebuilt only when its data changes.
 
 ## Keys
 
@@ -42,8 +46,11 @@ Bundle: `scripts/build_app.sh` writes `build/vchudaev Dashboard Glass.app`.
 - `GLASS_SECTION=<name>`: start on, or snapshot only, one section
 - `GLASS_SNAPSHOT_OPEN=1`: snapshot with the editor panels open
 - `GLASS_APPEARANCE=light|dark`: force the appearance
+- `GLASS_DO='[["set","apps.filter",1],["apps.open",57]]'`: with a snapshot, run actions first
 
 ## Safety
 
-Publishing happens only after a click and a second confirming click.
+The rules that protect data are in Rust (`src/act.rs`), so a script edit cannot
+remove them. A push runs only after `publish.ask` and then `publish.push` for the
+same repository: two clicks. A card moves to the Trash only on the second click.
 Private fact cards are never written to public targets; that rule lives in the core.
