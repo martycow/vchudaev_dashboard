@@ -787,11 +787,11 @@ fn row(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
         }
         if wide && (extra.is_object() || !far.is_empty()) {
             // A fixed column, so the details line up from row to row.
-            edge = rect.right() - 304.0 - 16.0;
+            edge = rect.right() - 328.0 - 16.0;
             if extra.is_object() {
                 let paint = color(&extra["color"], cx.theme.soft);
-                crate::icons::icon(ui.painter(), &text(&extra["icon"]), pos2(rect.right() - 304.0, y), 13.0, alpha(paint, o * 0.8));
-                ui.painter().text(pos2(rect.right() - 292.0, y), Align2::LEFT_CENTER, text(&extra["text"]), font(11.5), alpha(paint, o * 0.8));
+                crate::icons::icon(ui.painter(), &text(&extra["icon"]), pos2(rect.right() - 328.0, y), 13.0, alpha(paint, o * 0.8));
+                ui.painter().text(pos2(rect.right() - 316.0, y), Align2::LEFT_CENTER, text(&extra["text"]), font(11.5), alpha(paint, o * 0.8));
             }
         }
         let clipped = ui.painter().with_clip_rect(Rect::from_min_max(rect.min, pos2(edge, rect.bottom())).intersect(ui.clip_rect()));

@@ -196,7 +196,8 @@ pub fn layout(section, w, h, detail) {
         }
         "publish" => {
             let half = (cw - gap) / 2.0;
-            let top = clamp(ch * 0.30, 150.0, 190.0);
+            // Two even rows: any of the four can have files to publish.
+            let top = (ch - gap) / 2.0;
             out["repo.0"] = [x, y, half, top];
             out["repo.1"] = [x + half + gap, y, half, top];
             out["repo.2"] = [x, y + top + gap, half, ch - top - gap];
@@ -740,6 +741,13 @@ fn application_editor(data, rect, blue) {
                     #{ kind: "field", label: "Notes", bind: "app.notes", rows: 4 },
                     space(4.0),
                     #{ kind: "button", wide: true, icon: "check", text: "Save", color: blue, enabled: held(ui, "app.company", "").trim() != "", on: ["apps.save"] },
+                    space(6.0),
+                    // For a row made by mistake. The first click only asks.
+                    if held(ui, "app.confirm", false) {
+                        #{ kind: "hbox", h: 30.0, items: [caption(`Delete #${data.editing} for good?`)], right: [#{ kind: "button", small: true, id: "delete-yes", icon: "trash", text: "Delete", color: tone::red(), on: ["apps.delete"] }, small("cross", "Keep", ["unset", "app.confirm"])] }
+                    } else {
+                        #{ kind: "hbox", h: 30.0, items: [], right: [small("trash", "Delete application", ["apps.delete"])] }
+                    },
                     history,
                 ],
             },

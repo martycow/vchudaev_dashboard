@@ -16,7 +16,7 @@ pub fn open_application(dash: &mut Dash, row: crate::model::JobApplication) {
     for (key, value) in [("company", &row.company), ("role", &row.role), ("location", &row.location), ("stage", &row.stage), ("applied", &row.applied), ("due", &row.due), ("next_step", &row.next_step), ("notes", &row.notes)] {
         dash.ui.insert(format!("app.{key}"), value.clone().into());
     }
-    for key in ["app.location.typed", "app.applied.month", "app.due.month"] {
+    for key in ["app.location.typed", "app.applied.month", "app.due.month", "app.confirm"] {
         dash.ui.remove(key);
     }
     dash.apps.draft = Some(row);
@@ -229,6 +229,19 @@ pub fn run(dash: &mut Dash, action: &Value) {
             }
         }
         "apps.close" => dash.apps.draft = None,
+        "apps.delete" => {
+            // The first click only asks; the row goes on the second one.
+            if !dash.flag("app.confirm") {
+                dash.ui.insert("app.confirm".into(), true.into());
+                return;
+            }
+            dash.ui.remove("app.confirm");
+            if let Some(draft) = dash.apps.draft.take() {
+                dash.store.applications.rows.retain(|r| r.number != draft.number);
+                let saved = dash.store.save_applications();
+                dash.report(saved, &format!("Application #{} ({}) is deleted.", draft.number, draft.company));
+            }
+        }
         "apps.save" => {
             let Some(mut draft) = dash.apps.draft.take() else { return };
             draft.company = dash.text("app.company");
@@ -494,6 +507,11 @@ mod tests {
         assert!(active <= every);
         run(&mut dash, &json!(["apps.open", row.number]));
         assert_eq!(dash.text("app.company"), row.company);
+        // Delete only asks on the first click, and opening a row forgets the question.
+        run(&mut dash, &json!(["apps.delete"]));
+        assert!(dash.flag("app.confirm") && dash.apps.draft.is_some());
+        assert_eq!(dash.store.applications.rows.len(), every);
+        run(&mut dash, &json!(["unset", "app.confirm"]));
         let tree = screen(&script, &mut dash, "applications", 1.0);
         assert_eq!(tree["nodes"].as_array().unwrap().len(), 2, "the editor is on screen");
         assert_eq!(all(&tree, "row").iter().filter(|r| r["selected"].is_array()).count(), 1);

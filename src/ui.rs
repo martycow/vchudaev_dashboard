@@ -245,7 +245,10 @@ pub fn button(cx: &mut Cx, ui: &mut Ui, id: &str, icon_name: &str, text_: &str, 
     let ink = if tint.is_some() { Color32::WHITE } else { cx.theme.text };
     let ink = alpha(ink, if enabled { 1.0 } else { 0.4 } * ui.opacity());
     let mut x = drawn.left() + if text_.is_empty() { 18.0 } else { pad };
-    if has_icon {
+    if has_icon && text_.is_empty() {
+        // A button that is only an icon keeps it in the middle.
+        icon(ui.painter(), icon_name, drawn.center(), mark, ink);
+    } else if has_icon {
         icon(ui.painter(), icon_name, pos2(x + mark / 2.0 - 1.0, drawn.center().y), mark, ink);
         x += mark + 6.0;
     }
