@@ -31,3 +31,6 @@ rustc-ice-*.txt
 *.db
 *.db-wal
 *.db-shm
+
+# Old build output of the Glass edition, from before it moved to the root
+/apps/

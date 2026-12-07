@@ -228,7 +228,7 @@ pub fn layout(section, w, h, detail) {
     // The pipeline of a publish: wide, so six stations stand in one line.
     let pw = clamp(w - 320.0, 700.0, 900.0);
     let ph = clamp(h - 140.0, 480.0, 560.0);
-    out["pipeline"] = [(w - pw) / 2.0, (h - ph) / 2.0, pw, ph];
+    out["deploy"] = [(w - pw) / 2.0, (h - ph) / 2.0, pw, ph];
     out
 }
 
@@ -1043,7 +1043,7 @@ pub fn screen_publish(data, w, h) {
             if data.pipeline { button("box", "Pipeline", ["deploy.open"]) } else { button("eye", "Preview pipeline", ["deploy.demo"]) },
         ],
         nodes: nodes,
-        dialog: if data.deploy.open { pipeline_dialog(data.deploy, slots["pipeline"], green) } else { () },
+        dialog: if data.deploy.open { pipeline_dialog(data.deploy, slots["deploy"], green) } else { () },
     }
 }
 

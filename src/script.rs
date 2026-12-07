@@ -656,4 +656,20 @@ mod tests {
         assert_eq!(text(&belt["stations"][2]["state"]), "running");
         assert!(belt["moving"] == true && belt["current"] == 2);
     }
+
+    /// The dialogs get their places after the screen's own panels; a shared name would move a panel.
+    #[test]
+    fn panels_of_every_screen_stay_apart() {
+        let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
+        for section in crate::app::SECTIONS {
+            let slots = s.call("layout", (section, 1320.0, 860.0, 0.0)).unwrap();
+            let own: Vec<(&String, [f32; 4])> = slots.as_object().unwrap().iter().filter(|(name, _)| !["sidebar", "header", "dialog", "deploy", "left", "right", "list", "editor"].contains(&name.as_str())).map(|(name, r)| (name, nums(r, [0.0; 4]))).collect();
+            for (i, (a, ra)) in own.iter().enumerate() {
+                for (b, rb) in &own[i + 1..] {
+                    let apart = ra[0] + ra[2] <= rb[0] + 0.5 || rb[0] + rb[2] <= ra[0] + 0.5 || ra[1] + ra[3] <= rb[1] + 0.5 || rb[1] + rb[3] <= ra[1] + 0.5;
+                    assert!(apart, "{section}: {a} {ra:?} lies over {b} {rb:?}");
+                }
+            }
+        }
+    }
 }
