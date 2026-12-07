@@ -213,7 +213,7 @@ pub fn place<R>(ui: &mut Ui, rect: Rect, layout: egui::Layout, add: impl FnOnce(
 pub fn header(cx: &mut Cx, root: &mut Ui, rect: Rect, title: &str, subtitle: &str, trailing: impl FnOnce(&mut Cx, &mut Ui)) {
     cx.plain(root, "header", rect, |cx, ui| {
         let painter = ui.painter().clone();
-        paint_text(&painter, rect.left_top() + vec2(0.0, 2.0), Align2::LEFT_TOP, title, rounded(31.0), cx.theme.text, 2);
+        paint_text(&painter, rect.left_top() + vec2(0.0, 2.0), Align2::LEFT_TOP, title, font(31.0), cx.theme.text, 2);
         painter.text(rect.left_top() + vec2(1.0, 43.0), Align2::LEFT_TOP, subtitle, font(13.5), cx.theme.soft);
         let controls = Rect::from_min_max(pos2(rect.left() + 300.0, rect.top() + 4.0), pos2(rect.right(), rect.top() + 44.0));
         ui.scope_builder(UiBuilder::new().max_rect(controls).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
@@ -524,6 +524,9 @@ pub fn row(cx: &Cx, ui: &mut Ui, id: Id, height: f32, selected: Option<Color32>,
 pub fn style(ctx: &egui::Context, theme: &Theme) {
     let mut v = if theme.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     v.override_text_color = Some(theme.text);
+    // macOS thickens the stems of small text a little. This curve does the same for dark
+    // text on light glass, which would otherwise come out thin and grey.
+    v.text_options.color_transfer_function = egui::epaint::FontColorTransferFunction::TwoCoverageMinusCoverageSq;
     v.panel_fill = Color32::TRANSPARENT;
     v.window_fill = Color32::TRANSPARENT;
     v.extreme_bg_color = Color32::TRANSPARENT;
@@ -579,9 +582,9 @@ pub fn fonts(ctx: &egui::Context, crisp: bool) {
         }
         list
     };
-    let regular = family("sf", cut("sf", sf, 460.0, 17.0));
-    let semibold = family("sf-semibold", cut("sf-semibold", sf, 600.0, 17.0));
-    let bold = family("sf-bold", cut("sf-bold", sf, 700.0, 28.0));
+    let regular = family("sf", cut("sf", sf, 400.0, 17.0));
+    let semibold = family("sf-semibold", cut("sf-semibold", sf, 590.0, 17.0));
+    let bold = family("sf-bold", cut("sf-bold", sf, 700.0, 31.0));
     let round = family("sf-rounded", cut("sf-rounded", "/System/Library/Fonts/SFNSRounded.ttf", 680.0, 28.0));
     let mono_ = cut("sf-mono", "/System/Library/Fonts/SFNSMono.ttf", 450.0, 17.0);
     defs.families.insert(FontFamily::Proportional, regular);

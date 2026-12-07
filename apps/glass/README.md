@@ -49,7 +49,8 @@ alpha, and the macOS window server blurs what is behind the window
 (`CGSSetWindowBackgroundBlurRadius`, a private call that terminal apps use too).
 Glass panes stay more solid than the open background.
 
-Text is the system font (SF) in true weights, drawn unhinted at sub-pixel places,
+Text is the system font (SF) in the weights macOS uses (400, 590, 700), drawn
+unhinted at sub-pixel places with a little stem thickening,
 as macOS draws it. "Crisp text" snaps letters to pixels instead.
 
 ## Keys
