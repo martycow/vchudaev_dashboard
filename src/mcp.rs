@@ -6,10 +6,11 @@ use crate::model::applications::STAGES;
 use crate::model::settings::REPOS;
 use crate::model::{CARD_TYPES, Card, JobApplication, Store, today};
 use crate::shell;
+use crate::site;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
-const INSTRUCTIONS: &str = "Manages Slava Chudaev's portfolio: fact cards and job applications in vchudaev_journey, AI composition of resume and site files, git publish for the four vchudaev_* repos. Write 'resume' without an accent. Publishing pushes to GitHub; resume and site are public.";
+const INSTRUCTIONS: &str = "Manages Slava Chudaev's portfolio: fact cards and job applications in vchudaev_journey, AI composition of resume and site files, full control of the vchudaev.dev settings and pages (site_* tools; read site_schema first), git publish for the four vchudaev_* repos. Write 'resume' without an accent. Publishing pushes to GitHub; resume and site are public.";
 
 pub fn run() {
     let mut store = Store::load();
@@ -83,6 +84,23 @@ pub fn tools() -> Vec<Value> {
              schema(json!({"target_id": s, "need": s, "include_private": {"type": "boolean"}, "save": {"type": "boolean"}}), &["target_id"])),
         tool("write_target", "Write text you prepared yourself to a compose target file (nothing is committed).",
              schema(json!({"target_id": s, "text": s}), &["target_id", "text"])),
+        tool("site_schema", "Explains every setting of vchudaev.dev (tables and keys of content.toml, page files, path syntax). Read it before the first site change.", schema(json!({}), &[])),
+        tool("site_get", "Read the site settings as JSON: all of content.toml, or the part at `path` (for example `games[id=pantheon]` or `theme`).",
+             schema(json!({"path": s}), &[])),
+        tool("site_set", "Set one value in the site settings. `path` like `site.pitch`, `theme.accent`, `games[0].tags`, `sections[id=tools].title`. `value` is any JSON (text, number, true/false, list, object); null removes the key. Comments in the file are kept. Nothing is committed.",
+             schema(json!({"path": s, "value": {}}), &["path", "value"])),
+        tool("site_insert", "Add an item to a list in the site settings (figures, games, tools, projects, sections, pages, nav, or a nested list like `games[id=cq].gallery`). `value` is the new item; `index` is where it goes (default: the end).",
+             schema(json!({"path": s, "value": {}, "index": {"type": "integer", "minimum": 0}}), &["path", "value"])),
+        tool("site_remove", "Remove one list item from the site settings, for example `figures[1]` or `games[id=dragon]`.", schema(json!({"path": s}), &["path"])),
+        tool("site_move", "Move a list item to another place in its list (order on the page). `path` is the list, `from` and `to` are indexes from 0.",
+             schema(json!({"path": s, "from": {"type": "integer", "minimum": 0}, "to": {"type": "integer", "minimum": 0}}), &["path", "from", "to"])),
+        tool("site_list_images", "List the pictures the site can show: paths in the resume repo's Showcase folder. Optional text filter.", schema(json!({"query": s}), &[])),
+        tool("site_get_page", "Read the Markdown of one content page (My Story, Uses, Archive, ...) by its slug.", schema(json!({"slug": s}), &["slug"])),
+        tool("site_set_page", "Write the Markdown of a content page. A new slug creates the page; title, nav, in_nav and in_footer set its entry in content.toml. The file starts with frontmatter: title, description. Nothing is committed.",
+             schema(json!({"slug": s, "markdown": s, "title": s, "nav": s, "in_nav": {"type": "boolean"}, "in_footer": {"type": "boolean"}}), &["slug", "markdown"])),
+        tool("site_delete_page", "Remove a content page: its entry in content.toml goes away and its file moves to the macOS Trash.", schema(json!({"slug": s}), &["slug"])),
+        tool("site_check", "Check the site settings and pages for problems (missing images, bad colours, wrong ids). With build=true it also runs the real Astro build (takes up to a minute).",
+             schema(json!({"build": {"type": "boolean"}}), &[])),
         tool("repo_status", "Branch, changed files and ahead/behind counts for vchudaev_journey, vchudaev_resume, vchudaev_site and the app repo.", schema(json!({}), &[])),
         tool("regenerate_resumes", "Rebuild PDF and DOCX for every Resume_*.md in vchudaev_resume with resume-gen.", schema(json!({}), &[])),
         tool("publish", "git add + commit + push the listed files of one repo. vchudaev_resume and vchudaev_site are PUBLIC and the push redeploys vchudaev.dev: only call this when the user asked to publish.",
@@ -266,6 +284,110 @@ fn call(store: &mut Store, name: &str, a: &Value) -> Result<String, String> {
             store.save_applications_as("mcp")?;
             Ok(line)
         }
+        "site_schema" => Ok(site::SCHEMA.to_string()),
+        "site_get" => {
+            let doc = site::SiteDoc::load(&store.settings)?;
+            match text("path").filter(|p| !p.trim().is_empty()) {
+                Some(p) => Ok(pretty(&site::get(&doc.json, &p)?)),
+                None => Ok(pretty(&doc.json)),
+            }
+        }
+        "site_set" | "site_insert" | "site_remove" | "site_move" => {
+            let mut doc = site::SiteDoc::load(&store.settings)?;
+            let path = text("path").ok_or("path is required")?;
+            let index = |k: &str| a[k].as_u64().map(|n| n as usize);
+            let done = match name {
+                "site_set" => {
+                    if a.get("value").is_none() {
+                        return Err("value is required (use null to remove a key)".into());
+                    }
+                    site::set(&mut doc.json, &path, a["value"].clone())?;
+                    format!("Set {path}.")
+                }
+                "site_insert" => {
+                    let at = site::insert(&mut doc.json, &path, a["value"].clone(), index("index"))?;
+                    format!("Added {path}[{at}].")
+                }
+                "site_remove" => {
+                    site::remove(&mut doc.json, &path)?;
+                    format!("Removed {path}.")
+                }
+                _ => {
+                    let (from, to) = (index("from").ok_or("from is required")?, index("to").ok_or("to is required")?);
+                    site::move_item(&mut doc.json, &path, from, to)?;
+                    format!("Moved {path}[{from}] to [{to}].")
+                }
+            };
+            doc.save()?;
+            store.written.entry("site".into()).or_default().insert(site::CONTENT.into());
+            let problems = site::check(&store.settings, &doc.json);
+            Ok(if problems.is_empty() { done } else { format!("{done}\nSaved, but check these:\n- {}", problems.join("\n- ")) })
+        }
+        "site_list_images" => {
+            let q = text("query").unwrap_or_default().to_lowercase();
+            let list: Vec<String> = site::images(&store.settings).into_iter().filter(|p| q.is_empty() || p.to_lowercase().contains(&q)).collect();
+            Ok(list.join("\n"))
+        }
+        "site_get_page" => {
+            let doc = site::SiteDoc::load(&store.settings)?;
+            site::read_page(&store.settings, &doc.json, &text("slug").ok_or("slug is required")?)
+        }
+        "site_set_page" => {
+            let slug = text("slug").ok_or("slug is required")?;
+            if !site::valid_slug(&slug) {
+                return Err("slug must use a-z, 0-9 and - only".into());
+            }
+            let markdown = text("markdown").ok_or("markdown is required")?;
+            let mut doc = site::SiteDoc::load(&store.settings)?;
+            let created = site::page_entry(&doc.json, &slug).is_none();
+            if created {
+                let title = text("title").unwrap_or_else(|| slug.clone());
+                site::insert(&mut doc.json, "pages", json!({"slug": slug, "title": title, "nav": title, "file": format!("{}/{slug}.md", site::PAGES_DIR), "in_nav": false, "in_footer": true}), None)?;
+            }
+            let at = format!("pages[slug={slug}]");
+            for key in ["title", "nav"] {
+                if let Some(v) = text(key) {
+                    site::set(&mut doc.json, &format!("{at}.{key}"), json!(v))?;
+                }
+            }
+            for key in ["in_nav", "in_footer"] {
+                if let Some(v) = a[key].as_bool() {
+                    site::set(&mut doc.json, &format!("{at}.{key}"), json!(v))?;
+                }
+            }
+            if doc.changed() {
+                doc.save()?;
+                store.written.entry("site".into()).or_default().insert(site::CONTENT.into());
+            }
+            let file = site::write_page(&store.settings, &doc.json, &slug, &markdown)?;
+            store.written.entry("site".into()).or_default().insert(file.clone());
+            Ok(format!("{} the page /{slug}/ ({file}).", if created { "Created" } else { "Updated" }))
+        }
+        "site_delete_page" => {
+            let slug = text("slug").ok_or("slug is required")?;
+            let mut doc = site::SiteDoc::load(&store.settings)?;
+            let entry = site::page_entry(&doc.json, &slug).cloned().ok_or_else(|| format!("No page with the slug {slug}."))?;
+            let file = site::page_file(&store.settings, &entry)?;
+            site::remove(&mut doc.json, &format!("pages[slug={slug}]"))?;
+            doc.save()?;
+            store.written.entry("site".into()).or_default().insert(site::CONTENT.into());
+            if file.is_file() {
+                trash::delete(&file).map_err(|e| format!("The page is off the site, but its file could not go to the Trash: {e}"))?;
+            }
+            Ok(format!("Removed the page /{slug}/. Its file is in the Trash."))
+        }
+        "site_check" => {
+            let doc = site::SiteDoc::load(&store.settings)?;
+            let problems = site::check(&store.settings, &doc.json);
+            let mut out = if problems.is_empty() { "The settings and pages look good.".to_string() } else { format!("Problems:\n- {}", problems.join("\n- ")) };
+            if a["build"].as_bool() == Some(true) {
+                out += &match site::build(&store.settings) {
+                    Ok(log) => format!("\n\nThe build passed.\n{log}"),
+                    Err(e) => format!("\n\n{e}"),
+                };
+            }
+            Ok(out)
+        }
         "list_targets" => {
             let v: Vec<Value> = store
                 .settings
@@ -340,9 +462,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn twelve_tools() {
+    fn every_tool_has_a_schema_and_a_handler() {
         let t = tools();
-        assert_eq!(t.len(), 12);
+        assert_eq!(t.len(), 23);
+        assert_eq!(t.iter().filter(|x| x["name"].as_str().unwrap_or("").starts_with("site_")).count(), 11);
         assert!(t.iter().all(|x| x["inputSchema"]["type"] == "object"));
     }
 }

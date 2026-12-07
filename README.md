@@ -39,7 +39,7 @@ Other modes of the same binary:
 
 | Command | What it does |
 |---|---|
-| `dashboard --mcp` | MCP server over stdio (12 tools) |
+| `dashboard --mcp` | MCP server over stdio (23 tools) |
 | `dashboard --version` | Version and build commit |
 | `VSM_SNAPSHOT=<dir> dashboard` | Saves a PNG of each section, then quits |
 | `VSM_SNAPSHOT=<dir> VSM_SNAPSHOT_DEPLOY=1 dashboard` | Saves pictures of the deploy animation (demo run) |
@@ -53,6 +53,7 @@ Other modes of the same binary:
 | Applications | The job applications as a list with an editor and a change history. Edits save by themselves |
 | Fact cards | `.md` cards in `vchudaev_journey/facts`. Capture turns free notes into cards with AI |
 | Compose | The AI writes one target file from the cards. Diff, fact check, save |
+| Site | Editor for vchudaev.dev: texts, theme, home page blocks, games, tools, projects, pages and menu |
 | Publish | Commit and push per repo. Public repos ask before a push. Each publish opens the deploy pipeline |
 | Analytics | Visits, page views, top pages, referrers, countries and clicks on vchudaev.dev |
 | Data flow | Animated diagram of the repos and how data moves between them |
@@ -137,7 +138,30 @@ Settings, then MCP server, shows the command and can register the server in Clau
 claude mcp add --scope user vchudaev-dashboard -- /path/to/dashboard --mcp
 ```
 
-Tools: `list_cards`, `get_card`, `upsert_card`, `delete_card`, `list_applications`, `upsert_application`, `list_targets`, `compose`, `write_target`, `repo_status`, `regenerate_resumes`, `publish`.
+Card and publish tools: `list_cards`, `get_card`, `upsert_card`, `delete_card`, `list_applications`, `upsert_application`, `list_targets`, `compose`, `write_target`, `repo_status`, `regenerate_resumes`, `publish`.
+
+Site tools: `site_schema`, `site_get`, `site_set`, `site_insert`, `site_remove`, `site_move`, `site_list_images`, `site_get_page`, `site_set_page`, `site_delete_page`, `site_check`.
+
+## Site editor
+
+The Site section and the site tools change two things in the `vchudaev_site` repo:
+
+- `src/content.toml`: texts, theme, home page blocks, games, tools, projects, pages and menu.
+- `src/content/pages/<slug>.md`: the text of each extra page.
+
+The editor keeps the comments in `content.toml`. It writes only the values that you change.
+
+| Button | What it does |
+|---|---|
+| Save | Writes the file |
+| Revert | Drops the changes that are not saved |
+| Reload from disk | Reads the file again |
+| Check | Looks for missing images, pages without a file and wrong values |
+| Test build | Runs `npm run build` in the site repo |
+
+The editor does not commit and does not push. Use Publish for that.
+
+An MCP client reads `site_schema` first. Then it reads values with `site_get` and writes with `site_set`. A path looks like `hero.title`, `games[0].title` or `games[id=pantheon].gallery[2].caption`.
 
 ## Layout
 
@@ -151,10 +175,13 @@ Tools: `list_cards`, `get_card`, `upsert_card`, `delete_card`, `list_application
 | `src/deploy.rs` | Follows a publish from the commit to the live site |
 | `src/analytics.rs` | Cloudflare analytics client and local history |
 | `src/mcp.rs` | MCP server |
+| `src/site.rs` | Reads and writes the site content file and pages |
 | `src/scripting.rs` | Rune runtime |
 | `src/ui` | Bevy app and egui sections |
 | `src/ui/theme.rs`, `icons.rs`, `juice.rs` | Pixel style, icons, particles |
-| `src/ui/scene.rs` | Backdrop, 3D deploy scene, sound |
+| `src/ui/scene.rs` | Backdrop, sound |
+| `src/ui/site_editor.rs` | Site section |
+| `src/ui/warehouse.rs` | 3D deploy scene |
 | `scripts/*.rn` | Rune scripts |
 | `Tools/resume-gen` | Standalone tool: resume Markdown to PDF and DOCX |
 

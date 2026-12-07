@@ -10,6 +10,7 @@ mod model;
 mod scripting;
 mod selfupdate;
 mod shell;
+mod site;
 mod ui;
 
 fn main() {

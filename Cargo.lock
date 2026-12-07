@@ -6402,6 +6402,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
@@ -6734,6 +6735,7 @@ dependencies = [
  "serde",
  "serde_json",
  "similar",
+ "toml_edit",
  "trash",
  "ureq",
 ]
