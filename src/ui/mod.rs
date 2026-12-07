@@ -14,6 +14,8 @@ mod overview;
 mod publish;
 mod settings;
 mod sidebar;
+mod site_editor;
+mod warehouse;
 pub mod theme;
 
 use crate::mail::{MailReport, MailState, Proposal};
@@ -35,6 +37,7 @@ pub enum Section {
     Applications,
     Cards,
     Compose,
+    Site,
     Publish,
     Analytics,
     Flow,
@@ -42,11 +45,12 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 9] = [
         Section::Overview,
         Section::Applications,
         Section::Cards,
         Section::Compose,
+        Section::Site,
         Section::Publish,
         Section::Analytics,
         Section::Flow,
@@ -58,6 +62,7 @@ impl Section {
             Section::Applications => "Applications",
             Section::Cards => "Fact cards",
             Section::Compose => "Compose",
+            Section::Site => "Site",
             Section::Publish => "Publish",
             Section::Analytics => "Analytics",
             Section::Flow => "Data flow",
@@ -70,6 +75,7 @@ impl Section {
             Section::Applications => "✉",
             Section::Cards => "📇",
             Section::Compose => "✨",
+            Section::Site => "🌐",
             Section::Publish => "🚀",
             Section::Analytics => "📈",
             Section::Flow => "🔀",
@@ -82,6 +88,7 @@ impl Section {
             Section::Applications => theme::BLUE,
             Section::Cards => theme::VIOLET,
             Section::Compose => theme::YELLOW,
+            Section::Site => theme::TEAL,
             Section::Publish => theme::GREEN,
             Section::Analytics => theme::ORANGE,
             Section::Flow => theme::TEAL,
@@ -557,8 +564,8 @@ pub fn run() {
         }))
         .add_plugins(EguiPlugin::default())
         .insert_resource(state)
-        .add_systems(Startup, (scene::setup, scene::setup_pipeline, scene::setup_sfx, start_jobs).chain())
-        .add_systems(Update, (scene::animate_backdrop, scene::animate_pipeline.run_if(resource_exists::<scene::Pipeline3d>), scene::play_sfx))
+        .add_systems(Startup, (scene::setup, warehouse::setup, scene::setup_sfx, start_jobs).chain())
+        .add_systems(Update, (scene::animate_backdrop, warehouse::animate.run_if(resource_exists::<warehouse::Warehouse>), scene::play_sfx))
         .add_systems(EguiPrimaryContextPass, ui_system);
     // Draw every frame while the window has focus, rest when it does not.
     app.insert_resource(bevy::winit::WinitSettings {
@@ -700,6 +707,7 @@ fn ui_system(mut contexts: EguiContexts, mut state: ResMut<AppState>, time: Res<
             Section::Applications => applications::show(ui, state),
             Section::Cards => cards::show(ui, state),
             Section::Compose => compose::show(ui, state),
+            Section::Site => site_editor::show(ui, state),
             Section::Publish => publish::show(ui, state),
             Section::Analytics => analytics_view::show(ui, state),
             Section::Flow => flow::show(ui, state),
