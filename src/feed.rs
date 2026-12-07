@@ -64,9 +64,40 @@ pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
                     json!({"kind": r.kind, "name": folder(&r.path), "exists": r.exists, "branch": r.branch, "ahead": r.ahead, "behind": r.behind, "public": repo_public(&r.kind), "changed": changed})
                 })
                 .collect();
-            json!({"repos": repos, "ready": !dash.repos.is_empty(), "confirm": dash.publish.confirm.clone().unwrap_or_default(), "pushing": dash.publish.pushing.clone().unwrap_or_default(), "regenerating": dash.publish.regenerating})
+            // The pipeline of the last publish: six stations from this Mac to the live site.
+            let pipeline = dash.deploy.is_some();
+            let deploy = dash.deploy.as_ref().map(|run| {
+                let stages: Vec<Value> = crate::deploy::STAGES.iter().enumerate().map(|(i, s)| json!({"title": s.title, "place": s.place, "about": s.about, "state": format!("{:?}", run.states[i]).to_lowercase(), "detail": run.details[i]})).collect();
+                json!({"kind": run.kind, "demo": run.demo, "open": run.open, "stages": stages, "current": run.current(), "over": run.finished.is_some(), "failed": run.failed(), "age": ((dash.now - run.started).min(1.0) * 100.0).round() / 100.0})
+            });
+            let deploy = deploy.unwrap_or_else(|| json!({"open": false}));
+            json!({"repos": repos, "ready": !dash.repos.is_empty(), "confirm": dash.publish.confirm.clone().unwrap_or_default(), "pushing": dash.publish.pushing.clone().unwrap_or_default(), "regenerating": dash.publish.regenerating, "pipeline": pipeline, "deploy": deploy})
+        }
+        "mail" => {
+            let m = &dash.store.settings.mail;
+            let pending: Vec<Value> = dash.mail_state.pending.iter().map(|p| json!({"uid": p.uid, "date": p.date, "from": p.from, "subject": p.subject, "kind": p.kind, "row": p.number.map(|n| format!("#{n}")).unwrap_or_else(|| "new row".into()), "company": p.company, "role": p.role, "summary": p.summary})).collect();
+            let history: Vec<&String> = dash.mail_state.history.iter().rev().take(60).collect();
+            let report = match &dash.mail_report {
+                Some(r) => json!({"has": true, "scanned": r.scanned, "applied": r.applied, "queued": r.queued, "error": r.error.clone().unwrap_or_default()}),
+                None => json!({"has": false}),
+            };
+            json!({"enabled": m.enabled, "account": m.user, "recipient": m.recipient, "auto": m.auto_apply, "busy": dash.mail_busy, "last_scan": dash.mail_state.last_scan, "pending": pending, "history": history, "report": report})
         }
         "settings" => {
+            dash.ask_secrets();
+            let repos: Vec<Value> = crate::model::REPOS.iter().map(|kind| json!({"kind": kind, "label": crate::model::settings::repo_label(kind), "blurb": crate::model::settings::repo_blurb(kind), "exists": dash.store.settings.repo_path(kind).join(".git").exists()})).collect();
+            let stored: serde_json::Map<String, Value> = dash.secrets.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect();
+            // What the Busy Bar would show now. The script is run again every few seconds, not every frame.
+            static BAR: std::sync::Mutex<(f64, Value)> = std::sync::Mutex::new((-10.0, Value::Null));
+            let bar = match BAR.lock() {
+                Ok(mut kept) => {
+                    if dash.now - kept.0 > 3.0 {
+                        *kept = (dash.now, dash.bar_headline().map(|(top, bottom, color)| json!({"top": top, "bottom": bottom, "color": color})).unwrap_or_else(|e| json!({"top": "busybar.rn", "bottom": e, "color": "#FF5040"})));
+                    }
+                    kept.1.clone()
+                }
+                Err(_) => Value::Null,
+            };
             let engines: Vec<Value> = crate::ai::PROVIDERS.iter().map(|p| json!({"id": p.0, "name": p.1})).collect();
             json!({
                 "engines": engines,
@@ -76,6 +107,11 @@ pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
                 "build": format!("v{} · commit {}", crate::selfupdate::VERSION, crate::selfupdate::BUILD_HASH),
                 "update": {"line": dash.update_line(), "busy": dash.update_busy, "ready": dash.update.as_ref().is_some_and(|u| u.available() && u.error.is_none())},
                 "mcp": format!("{} --mcp", crate::act::mcp_binary()),
+                "repos": repos,
+                "stored": stored,
+                "targets": dash.store.settings.targets.len(),
+                "bar": bar,
+                "data_dir": crate::model::Settings::data_dir().to_string_lossy(),
             })
         }
         "analytics" => {
@@ -107,6 +143,7 @@ pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
     };
     // Past two seconds every arrival is over, so the answer can be reused until the data changes.
     data["since"] = json!(((since.min(2.0) * 100.0).round() / 100.0) as f64);
-    data["ui"] = Value::Object(dash.ui.clone());
+    // The fields of Settings ("cfg.…") are many; only Settings gets them.
+    data["ui"] = Value::Object(if section == "settings" { dash.ui.clone() } else { dash.ui.iter().filter(|(key, _)| !key.starts_with("cfg.")).map(|(k, v)| (k.clone(), v.clone())).collect() });
     data
 }

@@ -112,6 +112,91 @@ pub fn run(dash: &mut Dash, action: &Value) {
                 dash.install_update();
             }
         }
+        // A dry run of the pipeline: it shows the motion and touches nothing.
+        "deploy.demo" => {
+            if dash.deploy.as_ref().is_none_or(|run| run.finished.is_some()) {
+                dash.deploy = Some(crate::deploy::Run::new("site", true, dash.now));
+                let tx = dash.tx.clone();
+                std::thread::spawn(move || crate::deploy::demo(&|update| drop(tx.send(Msg::Deploy(update)))));
+            } else if let Some(run) = dash.deploy.as_mut() {
+                run.open = true;
+            }
+        }
+        "deploy.open" | "deploy.close" => {
+            if let Some(run) = dash.deploy.as_mut() {
+                run.open = name == "deploy.open";
+            }
+        }
+
+        // A secret goes from its field straight to the Keychain and leaves the window.
+        "secret.save" => {
+            let account = arg(action, 1);
+            let key = format!("secret.{account}");
+            let value = dash.text(&key).trim().to_string();
+            if value.is_empty() || !crate::app::SECRETS.contains(&account.as_str()) {
+                return;
+            }
+            dash.ui.remove(&key);
+            let saved = crate::keychain::set(&account, &value);
+            if dash.report(saved, "Saved to the Keychain.") {
+                dash.secrets.insert(account.clone(), true);
+                if account == crate::analytics::TOKEN_ACCOUNT {
+                    dash.refresh_analytics();
+                }
+            }
+        }
+
+        "mail.check" => dash.check_mail(),
+        "mail.test" => {
+            let settings = dash.store.settings.mail.clone();
+            dash.job("mail.status", move || crate::mail::test_connection(&settings));
+        }
+        "mail.apply" => dash.apply_proposal(action[1].as_u64().unwrap_or(0) as u32),
+        "mail.dismiss" => dash.dismiss_proposal(action[1].as_u64().unwrap_or(0) as u32),
+
+        "bar.test" => {
+            let settings = dash.store.settings.busy_bar.clone();
+            dash.job("bar.status", move || crate::busybar::status(&settings));
+        }
+        "bar.sync" => {
+            if dash.store.settings.busy_bar.enabled {
+                dash.ui.insert("bar.status".into(), "Working…".into());
+                dash.sync_busybar(false);
+            } else {
+                dash.toast("The Busy Bar is off. Turn it on first.", true);
+            }
+        }
+        "bar.clear" => {
+            let settings = dash.store.settings.busy_bar.clone();
+            dash.job("bar.status", move || crate::busybar::clear(&settings).map(|_| "The display is cleared.".to_string()));
+        }
+
+        // Compose targets: what the AI can write, and where.
+        "targets.new" => {
+            let n = dash.store.settings.targets.len();
+            let id = (1..).map(|i| format!("target-{i}")).find(|id| dash.store.settings.target(id).is_none()).unwrap_or_default();
+            dash.store.settings.targets.push(crate::model::ComposeTarget { id, name: "New target".into(), repo: "journey".into(), path: String::new(), include_private: false, instructions: String::new() });
+            dash.store.settings.save();
+            dash.ui.insert("targets.open".into(), n.into());
+            dash.seed_cfg();
+        }
+        // The first click asks, the second removes. The file that the target wrote stays.
+        "targets.delete" => {
+            let i = action[1].as_u64().unwrap_or(u64::MAX) as usize;
+            if i >= dash.store.settings.targets.len() {
+                return;
+            }
+            if dash.ui.get("targets.confirm").and_then(|v| v.as_u64()) != Some(i as u64) {
+                dash.ui.insert("targets.confirm".into(), i.into());
+                return;
+            }
+            let gone = dash.store.settings.targets.remove(i);
+            dash.store.settings.save();
+            dash.ui.remove("targets.confirm");
+            dash.ui.insert("targets.open".into(), i.saturating_sub(1).into());
+            dash.seed_cfg();
+            dash.toast(format!("The target \"{}\" is removed. Its file stays.", gone.name), false);
+        }
         "reload" => {
             dash.reload();
             dash.toast("Everything is read again.", false);
@@ -331,8 +416,12 @@ pub fn run(dash: &mut Dash, action: &Value) {
             dash.ui.remove(&format!("publish.msg.{kind}"));
             let path = dash.store.settings.repo_path(&kind);
             let tx = dash.tx.clone();
+            // The push is the first stations of the pipeline; the rest follow it to the live site.
+            let job = crate::deploy::Job { kind: kind.clone(), repo: path, site_repo: dash.store.settings.repo_path("site"), files, message, push: true };
+            dash.deploy = Some(crate::deploy::Run::new(&kind, false, dash.now));
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Published(crate::shell::publish(&path, &files, &message, true)));
+                let done = tx.clone();
+                crate::deploy::run(job, &|update| drop(tx.send(Msg::Deploy(update))), &|result| drop(done.send(Msg::Published(result))));
             });
         }
         other => dash.toast(format!("glass.rn asked for an unknown action: {other}"), true),

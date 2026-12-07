@@ -222,7 +222,7 @@ mod tests {
         let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
         assert_eq!(s.origin, "built-in");
         let nav = s.call("nav", ()).unwrap();
-        assert_eq!(nav.as_array().unwrap().len(), 8);
+        assert_eq!(nav.as_array().unwrap().len(), 9);
         for item in nav.as_array().unwrap() {
             let id = text(&item[0]);
             let theme = s.call("theme", (id.clone(), true, to_rune(serde_json::json!({})))).unwrap();
@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(text(&find(&screen(&s, "screen_site", data), "empty")[0]["text"]), "no file");
 
         // Publish: the push button asks first, and the question names the public target.
-        let mut data = serde_json::json!({"since": 2.0, "ui": {"publish.msg.site": "Update", "publish.skip.site/b.txt": true}, "ready": true, "confirm": "", "pushing": "", "regenerating": false,
+        let mut data = serde_json::json!({"since": 2.0, "ui": {"publish.msg.site": "Update", "publish.skip.site/b.txt": true}, "ready": true, "confirm": "", "pushing": "", "regenerating": false, "pipeline": false, "deploy": {"open": false},
             "repos": [
                 {"kind": "journey", "name": "vchudaev_journey", "exists": true, "branch": "main", "ahead": 0, "behind": 0, "public": false, "changed": []},
                 {"kind": "site", "name": "vchudaev_site", "exists": true, "branch": "main", "ahead": 1, "behind": 0, "public": true, "changed": [{"path": "a.txt", "code": "M"}, {"path": "b.txt", "code": "??"}]},
@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(nums(&scene["palette"][0], [0.0; 3]), nums(&look(serde_json::json!({"palette": 2}))["palette"][0], [0.0; 3]));
 
         // The Settings screen itself.
-        let data = |ui: Value| serde_json::json!({"engines": [{"id": "claudeAPI", "name": "Claude API"}, {"id": "claudeCLI", "name": "Claude Code CLI"}], "engine": "claudeCLI", "dark": false, "prefs_file": "/tmp/glass.json", "build": "v0.4.0 · commit abc1234", "update": {"line": "Up to date.", "busy": false, "ready": false}, "mcp": "/Applications/vchudaev Dashboard.app/Contents/MacOS/dashboard --mcp", "since": 2.0, "ui": ui});
+        let data = |ui: Value| serde_json::json!({"engines": [{"id": "claudeAPI", "name": "Claude API"}, {"id": "claudeCLI", "name": "Claude Code CLI"}], "engine": "claudeCLI", "dark": false, "prefs_file": "/tmp/glass.json", "build": "v0.4.0 · commit abc1234", "update": {"line": "Up to date.", "busy": false, "ready": false}, "mcp": "/Applications/vchudaev Dashboard.app/Contents/MacOS/dashboard --mcp", "repos": [{"kind": "journey", "label": "Journey", "blurb": "Private.", "exists": true}], "stored": {"anthropic": true}, "targets": 0, "bar": {"top": "ALL CLEAR", "bottom": "Active applications: 2", "color": "#40E080"}, "data_dir": "/tmp", "since": 2.0, "ui": ui});
         let tree = s.call("screen_settings", (to_rune(data(serde_json::json!({}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
         assert_eq!(text(&tree["title"]), "Settings");
         let swatches = find(&tree, "swatches");
@@ -549,6 +549,23 @@ mod tests {
         assert_eq!(find(&tree, "slider").len(), 6, "no colour sliders until Custom is chosen");
         let tree = s.call("screen_settings", (to_rune(data(serde_json::json!({"prefs.palette": custom, "prefs.hue.1": 0.5}))), 1320.0, 860.0)).unwrap();
         assert_eq!(find(&tree, "slider").len(), 11);
+        // The other tabs: the app, mail and the Busy Bar, the compose targets.
+        let app = s.call("screen_settings", (to_rune(data(serde_json::json!({"settings.tab": 1, "secret.openai": "sk-test"}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
+        let secrets: Vec<&Value> = find(&app, "field").into_iter().filter(|f| f["secret"] == true).collect();
+        assert_eq!(secrets.len(), 3, "Anthropic, OpenAI and Cloudflare");
+        let saves: Vec<&Value> = find(&app, "button").into_iter().filter(|b| b["on"][0] == "secret.save").collect();
+        assert_eq!(saves.iter().filter(|b| b["enabled"] == true).map(|b| text(&b["on"][1])).collect::<Vec<_>>(), ["openai"], "only a typed secret can be saved");
+        assert!(find(&app, "button").iter().any(|b| b["on"][0] == "mcp.register"));
+        let mail = s.call("screen_settings", (to_rune(data(serde_json::json!({"settings.tab": 2, "cfg.busyBar.connection": "wifi", "bar.status": "Problem: no answer"}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
+        assert!(find(&mail, "field").iter().any(|f| text(&f["bind"]) == "cfg.mail.host"));
+        assert!(find(&mail, "chip").iter().any(|c| text(&c["text"]) == "wifi" && c["strong"] == true));
+        assert!(find(&mail, "text").iter().any(|t| text(&t["text"]) == "Problem: no answer"));
+        let mut two = data(serde_json::json!({"settings.tab": 3, "targets.open": 1, "cfg.targets.0.name": "Resume", "cfg.targets.1.name": "Story", "cfg.targets.1.repo": "site"}));
+        two["targets"] = 2.into();
+        let targets = s.call("screen_settings", (to_rune(two), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
+        assert_eq!(find(&targets, "row").len(), 2);
+        assert!(find(&targets, "field").iter().any(|f| text(&f["bind"]) == "cfg.targets.1.instructions"));
+
         // The typeface: the system font as macOS sets it until you change something.
         let face = |prefs: Value| s.call("typeface", (to_rune(prefs),)).unwrap_or_else(|| panic!("{:?}", s.problem("typeface")));
         let plain_face = face(serde_json::json!({}));
@@ -563,7 +580,9 @@ mod tests {
         }
         assert_eq!(num(&plain["window"], 0.0), 1.0, "the window is solid until you ask");
         assert!(num(&look(serde_json::json!({"window": 0.3}))["window"], 1.0) < 0.7);
-        let rows = find(&tree, "row");
+        // The AI engines are on the App tab.
+        let engines = s.call("screen_settings", (to_rune(data(serde_json::json!({"settings.tab": 1}))), 1320.0, 860.0)).unwrap();
+        let rows = find(&engines, "row");
         assert_eq!(rows.len(), 2);
         assert!(rows[1]["selected"].is_array() && rows[0]["selected"].is_null());
         assert_eq!(rows[0]["on"], serde_json::json!(["settings.engine", "claudeAPI"]));
@@ -613,7 +632,28 @@ mod tests {
         let (_, error) = s.watch(3.0).unwrap();
         assert!(error);
         assert_eq!(s.origin, "built-in");
-        assert_eq!(s.call("nav", ()).unwrap().as_array().unwrap().len(), 8);
+        assert_eq!(s.call("nav", ()).unwrap().as_array().unwrap().len(), 9);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mail_and_the_pipeline_are_built_from_data() {
+        let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
+        let mail = |enabled: bool, pending: Value| serde_json::json!({"enabled": enabled, "account": "me@example.com", "recipient": "", "auto": true, "busy": false, "last_scan": "2026-12-07", "pending": pending, "history": ["2026-12-07  #3 Acme: applied -> interview"], "report": {"has": true, "scanned": 4, "applied": ["#3 Acme: interview"], "queued": 1, "error": ""}, "since": 2.0, "ui": {}});
+        let off = s.call("screen_mail", (to_rune(mail(false, serde_json::json!([]))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_mail")));
+        assert!(find(&off, "button").iter().any(|b| b["on"][0] == "mail.check" && b["enabled"] == false), "no check while mail is off");
+        let on = s.call("screen_mail", (to_rune(mail(true, serde_json::json!([{"uid": 7, "date": "2026-12-06", "from": "hr@acme.com", "subject": "Interview", "kind": "interview", "row": "#3", "company": "Acme", "role": "Engineer", "summary": "#3 Acme: applied -> interview"}]))), 1320.0, 860.0)).unwrap();
+        let actions: Vec<Value> = find(&on, "button").iter().map(|b| b["on"].clone()).collect();
+        assert!(actions.contains(&serde_json::json!(["mail.apply", 7])) && actions.contains(&serde_json::json!(["mail.dismiss", 7])));
+
+        let stages: Vec<Value> = ["done", "done", "running", "waiting", "waiting", "waiting"].iter().enumerate().map(|(i, state)| serde_json::json!({"title": format!("Stage {i}"), "place": "somewhere", "about": "what it does", "state": state, "detail": ""})).collect();
+        let publish = |deploy: Value, pipeline: bool| serde_json::json!({"repos": [], "ready": true, "confirm": "", "pushing": "", "regenerating": false, "pipeline": pipeline, "deploy": deploy, "since": 2.0, "ui": {}});
+        let idle = s.call("screen_publish", (to_rune(publish(serde_json::json!({"open": false}), false)), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_publish")));
+        assert!(!idle["dialog"].is_object());
+        let running = s.call("screen_publish", (to_rune(publish(serde_json::json!({"kind": "site", "demo": false, "open": true, "stages": stages, "current": 2, "over": false, "failed": false, "age": 1.0}), true)), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_publish")));
+        let belt = &find(&running["dialog"], "conveyor")[0];
+        assert_eq!(belt["stations"].as_array().unwrap().len(), 6);
+        assert_eq!(text(&belt["stations"][2]["state"]), "running");
+        assert!(belt["moving"] == true && belt["current"] == 2);
     }
 }

@@ -45,6 +45,9 @@ pub fn run() {
         dash.refresh_repos();
         if std::env::var("GLASS_SNAPSHOT").is_err() {
             dash.refresh_analytics();
+            if dash.store.settings.mail.enabled && dash.store.settings.mail.check_on_start {
+                dash.check_mail();
+            }
             if dash.store.settings.update.check_on_start {
                 dash.check_update();
             }
@@ -140,8 +143,8 @@ fn frame(mut contexts: EguiContexts, mut dash: ResMut<Dash>, mut script: ResMut<
     }
     let script = &script.0;
 
-    // Command+1…7 picks a screen, Command+R reads everything again.
-    let keys = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5, egui::Key::Num6, egui::Key::Num7];
+    // Command+1…8 picks a screen, Command+R reads everything again.
+    let keys = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5, egui::Key::Num6, egui::Key::Num7, egui::Key::Num8];
     for (i, key) in keys.iter().enumerate() {
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, *key)) {
             dash.go(SECTIONS[i]);
@@ -301,6 +304,7 @@ fn sidebar(cx: &mut Cx, dash: &mut Dash, root: &mut Ui, rect: Rect) {
             "applications" => dash.store.active().len(),
             "cards" => dash.store.cards.len(),
             "publish" => dash.changed_files(),
+            "mail" => dash.mail_state.pending.len(),
             _ => 0,
         };
         if count > 0 {

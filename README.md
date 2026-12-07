@@ -57,9 +57,10 @@ Other modes of the same binary:
 | Fact cards | `.md` cards in `vchudaev_journey/facts` |
 | Compose | The AI writes one target file from the cards |
 | Site | Editor for vchudaev.dev: `content.toml`, check and test build |
-| Publish | Commit and push per repo. Each push asks first. Rebuilds resume PDF and DOCX |
+| Publish | Commit and push per repo. Each push asks first. A push opens the deploy pipeline. Rebuilds resume PDF and DOCX |
 | Analytics | Visits, page views and requests on vchudaev.dev |
-| Settings | Look (palette, typeface, glass), the AI engine, MCP registration, updates |
+| Mail | Replies to applications: messages to review, the last check, the history |
+| Settings | Four tabs: Look; App (AI engine, API keys, repositories, MCP, updates); Mail and Bar; Targets |
 
 ## How the interface is built
 
@@ -114,9 +115,26 @@ remove them. A push runs only after `publish.ask` and then `publish.push` for th
 same repository: two clicks. A card moves to the Trash only on the second click.
 Private fact cards are never written to public targets; that rule lives in the core.
 
-## Core without a screen
+## Deploy pipeline
 
-These modules are in the build and have tests, but the glass interface has no screen for them yet: `mail.rs` (IMAP scan), `busybar.rs`, `deploy.rs` (pipeline follower). Their sections below describe the core. The MCP server does not need them.
+A push opens a conveyor with six stations. A parcel moves to the next station when the real stage is done.
+
+| Stage | Where | How the app knows that it is done |
+|---|---|---|
+| Commit | This Mac | `git commit` exits with 0 |
+| Push | GitHub | `git push origin HEAD` exits with 0 |
+| Build | GitHub Actions | `gh run list` shows the run for the pushed commit as completed |
+| Deploy branch | `deploy` branch | `git ls-remote origin deploy` returns a new commit |
+| Pull | Raspberry Pi | The home page of vchudaev.dev changes (the Pi timer runs every 5 minutes) |
+| Live | vchudaev.dev | The page answers with HTTP 200 |
+
+Only `vchudaev_site` and `vchudaev_resume` deploy the site. For the other repos the stages after Push are skipped.
+You can close the window of the pipeline. The run continues, and the button "Pipeline" on the Publish screen opens it again.
+The button "Preview pipeline" starts a demo run. The demo run does not commit or push.
+
+## Settings
+
+Every value of `settings.json` is a control on the Settings screen, and a change is saved at once. Secrets (API keys, the mail password, the Busy Bar token, the Cloudflare token) go from their field to the macOS Keychain. The app does not show a saved secret again.
 
 ## Analytics
 
@@ -124,7 +142,7 @@ The site has no tracker and sets no cookies. Cloudflare serves the site and coun
 
 1. Create an API token in the Cloudflare dashboard: My Profile, API Tokens, Create Token, Create Custom Token.
 2. Give the token two permissions for the zone `vchudaev.dev`: Zone / Zone / Read and Zone / Analytics / Read.
-3. Paste the token in Settings, Analytics. The app keeps the token in the macOS Keychain.
+3. Paste the token in Settings, App, API keys. The app keeps the token in the macOS Keychain.
 
 Cloudflare keeps the data for approximately one month. The app saves the daily totals in the database in the data folder, so the history grows on this Mac.
 A page view is an HTML answer with status 200. Bots that Cloudflare does not block are in the counts.
@@ -145,12 +163,12 @@ Keychain accounts: `anthropic`, `openai`, `imap-password`, `busybar-token`. The 
 
 The app reads the mailbox over IMAP when it starts. It opens the mailbox read-only and changes nothing in it.
 
-1. Open Settings, then Mail.
+1. Open Settings, then the tab "Mail and Bar".
 2. Type the account (login email). Mail for `contact@vchudaev.dev` runs on Google Workspace, host `imap.gmail.com`.
 3. Make a Google app password and save it to the Keychain there.
 4. Turn on "Check mail".
 
-`scripts/mail_rules.rn` classifies each message (rejected, interview, assessment, offer, applied). A clear match to one row of `Applications.md` is applied at once. The rest waits on the Overview for a click.
+`scripts/mail_rules.rn` classifies each message (rejected, interview, assessment, offer, applied). A clear match to one row of `Applications.md` is applied at once. The rest waits on the Mail screen for a click.
 
 ## Busy Bar
 
@@ -160,11 +178,11 @@ The app sends a two-line status to the Busy Bar display through its HTTP API (US
 
 When the app runs from `/Applications`, an update builds the new version in the repo and then replaces the installed copy.
 
-The app compares its build commit with the app repo when it starts. When the remote has new commits, Settings, Updates offers "Update and restart": `git pull --ff-only`, `scripts/build_app.sh`, `scripts/install.sh`, restart. This needs a git remote for this repo.
+The app compares its build commit with the app repo when it starts. When the remote has new commits, Settings, App, Updates offers "Update and restart": `git pull --ff-only`, `scripts/build_app.sh`, `scripts/install.sh`, restart. This needs a git remote for this repo.
 
 ## MCP
 
-Settings, Claude (MCP), shows the command, and "Register in Claude Code" registers the binary that runs:
+Settings, App, Claude (MCP), shows the command, and "Register in Claude Code" registers the binary that runs:
 
 ```bash
 claude mcp add --scope user vchudaev-dashboard -- /path/to/dashboard --mcp

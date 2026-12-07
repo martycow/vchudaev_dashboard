@@ -322,7 +322,7 @@ pub fn search(cx: &mut Cx, ui: &mut Ui, id: &str, value: &mut String) {
 }
 
 /// A labelled text field in a soft inset well.
-pub fn field(cx: &Cx, ui: &mut Ui, id: &str, title: &str, value: &mut String, rows: usize) -> Response {
+pub fn field(cx: &Cx, ui: &mut Ui, id: &str, title: &str, value: &mut String, rows: usize, secret: bool, hint: &str) -> Response {
     ui.spacing_mut().item_spacing.y = 4.0;
     if !title.is_empty() {
         label(ui, title, font(11.5), cx.theme.soft, 0);
@@ -331,7 +331,8 @@ pub fn field(cx: &Cx, ui: &mut Ui, id: &str, title: &str, value: &mut String, ro
     let response = frame
         .show(ui, |ui| {
             let width = ui.available_width();
-            let edit = if rows > 1 { egui::TextEdit::multiline(value).desired_rows(rows) } else { egui::TextEdit::singleline(value) };
+            let edit = if rows > 1 { egui::TextEdit::multiline(value).desired_rows(rows) } else { egui::TextEdit::singleline(value).password(secret) };
+            let edit = edit.hint_text(egui::RichText::new(hint).color(cx.theme.faint));
             ui.add(edit.id_salt(id).desired_width(width).font(font(13.5)).text_color(cx.theme.text))
         })
         .inner;

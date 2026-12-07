@@ -311,7 +311,7 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
             let before = d.st.get(&key).and_then(|v| v.as_str()).or(original).unwrap_or("").to_string();
             let mut value = before.clone();
             let rows = node["rows"].as_u64().unwrap_or(1) as usize;
-            let response = field(cx, ui, &key, &text(&node["label"]), &mut value, rows);
+            let response = field(cx, ui, &key, &text(&node["label"]), &mut value, rows, node["secret"] == true, &text(&node["hint"]));
             match original {
                 // A field that is saved on its own: Return or leaving the field commits it.
                 Some(original) => {
@@ -445,6 +445,7 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
         }
         "row" => row(cx, ui, d, id, node),
         "grid" => grid(cx, ui, d, id, node),
+        "conveyor" => conveyor(cx, ui, id, node),
         _ => {}
     }
 }
@@ -620,5 +621,96 @@ fn plot(cx: &mut Cx, ui: &mut Ui, id: Id, node: &Value) {
         let tip = Rect::from_min_size(pos2(x, (k.y - 46.0).max(plot.top())), vec2(width, 30.0));
         cx.glass(tip, 15.0, Some((tint, 0.35)), 1.0, 0.0, ui.clip_rect());
         paint_text(ui.painter(), tip.center(), Align2::CENTER_CENTER, &note, font(12.5), cx.theme.text, 1);
+    }
+}
+
+/// A conveyor belt with a station for each stage of a publish, and a parcel that rides from
+/// station to station as the real stages finish. The script names the stations
+/// (`title`, `place`, `icon`, `state`: waiting, running, done, failed, skipped), says where the
+/// parcel is (`current`) and whether the belt still runs (`moving`).
+fn conveyor(cx: &mut Cx, ui: &mut Ui, id: Id, node: &Value) {
+    let stations = list(&node["stations"]);
+    let height = num(&node["h"], 190.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    if stations.is_empty() {
+        return;
+    }
+    let o = ui.opacity();
+    let painter = ui.painter().clone();
+    let tint = color(&node["color"], cx.theme.accent);
+    let good = color(&node["good"], rgb([0.24, 0.80, 0.42]));
+    let bad = color(&node["bad"], rgb([1.0, 0.36, 0.34]));
+    let n = stations.len();
+    let step = rect.width() / n as f32;
+    let x_of = |i: f32| rect.left() + step * (i + 0.5);
+    let belt_y = rect.top() + 78.0;
+    let moving = node["moving"] == true;
+    let t = cx.now as f32;
+
+    // The belt: a soft track, the part behind the parcel in colour, rollers that turn while it runs.
+    let current = num(&node["current"], 0.0).clamp(0.0, n as f32 - 1.0);
+    let at = ui.ctx().animate_value_with_time(id.with("parcel"), current, 0.9);
+    let track = Rect::from_min_max(pos2(x_of(0.0), belt_y - 5.0), pos2(x_of(n as f32 - 1.0), belt_y + 5.0));
+    painter.rect_filled(track.expand2(vec2(6.0, 0.0)), 5.0, alpha(cx.theme.text, 0.08 * o));
+    let behind = Rect::from_min_max(track.min, pos2(x_of(at), track.bottom()));
+    painter.rect_filled(behind, 5.0, alpha(if node["failed"] == true { bad } else { good }, 0.75 * o));
+    let spacing = 16.0;
+    let shift = if moving { (t * 22.0) % spacing } else { 0.0 };
+    let mut x = track.left() + shift;
+    while x < track.right() {
+        painter.line_segment([pos2(x, belt_y - 3.0), pos2(x - 4.0, belt_y + 3.0)], Stroke::new(1.2, alpha(cx.theme.text, 0.16 * o)));
+        x += spacing;
+    }
+
+    for (i, station) in stations.iter().enumerate() {
+        let c = pos2(x_of(i as f32), belt_y);
+        let state = text(&station["state"]);
+        let (ring, fill, mark) = match state.as_str() {
+            "done" => (good, 0.9, "check"),
+            "failed" => (bad, 0.9, "cross"),
+            "running" => (tint, 0.28 + 0.14 * (t * 4.0).sin(), ""),
+            "skipped" => (cx.theme.faint, 0.0, ""),
+            _ => (cx.theme.soft, 0.0, ""),
+        };
+        if state == "running" {
+            // A ring that breathes out from the station at work.
+            let wave = (t * 1.3) % 1.0;
+            painter.circle_stroke(c, 17.0 + 14.0 * wave, Stroke::new(1.6, alpha(tint, (1.0 - wave) * 0.6 * o)));
+        }
+        let base = if ui.visuals().dark_mode { Color32::from_gray(38) } else { Color32::from_gray(250) };
+        painter.circle_filled(c, 17.0, alpha(base, o));
+        painter.circle_filled(c, 17.0, alpha(ring, fill * o));
+        painter.circle_stroke(c, 17.0, Stroke::new(1.6, alpha(ring, if state == "skipped" { 0.45 } else { 1.0 } * o)));
+        let glyph = if mark.is_empty() { text(&station["icon"]) } else { mark.to_string() };
+        let ink = if fill > 0.5 { Color32::WHITE } else if state == "running" { tint } else { ring };
+        crate::icons::icon(&painter, &glyph, c, 15.0, alpha(ink, o));
+
+        let strong = state == "running" || state == "failed";
+        let name = if state == "skipped" { cx.theme.faint } else { cx.theme.text };
+        paint_text(&painter, pos2(c.x, belt_y + 30.0), Align2::CENTER_TOP, &text(&station["title"]), font(13.0), alpha(name, o), if strong { 1 } else { 0 });
+        painter.text(pos2(c.x, belt_y + 48.0), Align2::CENTER_TOP, text(&station["place"]), font(11.0), alpha(cx.theme.soft, o));
+        // What the station says about itself, cut to its own column.
+        let detail = text(&station["detail"]);
+        if !detail.is_empty() {
+            let column = Rect::from_min_max(pos2(c.x - step / 2.0 + 4.0, belt_y + 64.0), pos2(c.x + step / 2.0 - 4.0, rect.bottom()));
+            let galley = painter.layout(detail, font(10.5), alpha(if state == "failed" { bad } else { cx.theme.faint }, o), column.width());
+            let left = column.center().x - galley.size().x.min(column.width()) / 2.0;
+            painter.with_clip_rect(column.intersect(ui.clip_rect())).galley(pos2(left, column.top()), galley, Color32::WHITE);
+        }
+    }
+
+    // The parcel: a small box that rides above the belt and bobs while it travels.
+    let travelling = (at - current).abs() > 0.01;
+    let bob = if moving { (t * 6.0).sin() * if travelling { 2.5 } else { 1.0 } } else { 0.0 };
+    let p = pos2(x_of(at), belt_y - 40.0 + bob);
+    let body = Rect::from_center_size(p, vec2(30.0, 26.0));
+    let paint = if node["failed"] == true { bad } else { tint };
+    painter.rect_filled(body.translate(vec2(0.0, 3.0)).expand(2.0), 8.0, alpha(paint, 0.22 * o));
+    painter.rect_filled(body, 7.0, alpha(paint, o));
+    painter.line_segment([body.center_top(), body.center_bottom()], Stroke::new(2.0, alpha(Color32::WHITE, 0.55 * o)));
+    painter.line_segment([pos2(body.left(), body.top() + 8.0), pos2(body.right(), body.top() + 8.0)], Stroke::new(1.2, alpha(Color32::WHITE, 0.4 * o)));
+    painter.line_segment([pos2(p.x, body.bottom() + 3.0), pos2(p.x, belt_y - 18.0)], Stroke::new(1.0, alpha(paint, 0.35 * o)));
+    if moving {
+        ui.ctx().request_repaint();
     }
 }
