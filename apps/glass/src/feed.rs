@@ -66,6 +66,10 @@ pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
                 .collect();
             json!({"repos": repos, "ready": !dash.repos.is_empty(), "confirm": dash.publish.confirm.clone().unwrap_or_default(), "pushing": dash.publish.pushing.clone().unwrap_or_default(), "regenerating": dash.publish.regenerating})
         }
+        "settings" => {
+            let engines: Vec<Value> = crate::ai::PROVIDERS.iter().map(|p| json!({"id": p.0, "name": p.1})).collect();
+            json!({"engines": engines, "engine": dash.store.settings.provider, "dark": dash.dark, "prefs_file": crate::app::prefs_file().to_string_lossy()})
+        }
         "analytics" => {
             let days: Vec<Value> = dash.report.days.iter().map(|d| json!({"date": d.date, "short": d.date.get(5..).unwrap_or(""), "visits": d.visits, "page_views": d.page_views, "requests": d.requests})).collect();
             json!({"days": days})

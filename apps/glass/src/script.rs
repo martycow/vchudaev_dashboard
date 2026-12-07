@@ -158,6 +158,18 @@ impl GlassScript {
         tree
     }
 
+    /// The answer for `input`, kept until the input changes. One answer per `slot`.
+    pub fn once(&self, slot: &str, input: &str, make: impl FnOnce(&GlassScript) -> Option<Value>) -> Value {
+        if let Some((_, v)) = self.views.lock().ok().and_then(|v| v.get(slot).filter(|(old, _)| old == input).cloned()) {
+            return v;
+        }
+        let v = make(self).unwrap_or(Value::Null);
+        if let Ok(mut views) = self.views.lock() {
+            views.insert(slot.to_string(), (input.to_string(), v.clone()));
+        }
+        v
+    }
+
     /// Why the last call of `name` failed, if it did.
     pub fn problem(&self, name: &str) -> Option<String> {
         self.problems.lock().ok().and_then(|p| p.get(name).cloned())
@@ -210,10 +222,10 @@ mod tests {
         let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
         assert_eq!(s.origin, "built-in");
         let nav = s.call("nav", ()).unwrap();
-        assert_eq!(nav.as_array().unwrap().len(), 7);
+        assert_eq!(nav.as_array().unwrap().len(), 8);
         for item in nav.as_array().unwrap() {
             let id = text(&item[0]);
-            let theme = s.call("theme", (id.clone(), true)).unwrap();
+            let theme = s.call("theme", (id.clone(), true, to_rune(serde_json::json!({})))).unwrap();
             assert!(num(&theme["blur"], 0.0) > 0.0);
             let layout = s.call("layout", (id.clone(), 1320.0, 860.0, 0.0)).unwrap();
             assert!(layout["sidebar"].is_array(), "{id}");
@@ -496,11 +508,59 @@ mod tests {
     }
 
     #[test]
+    fn settings_change_the_theme_and_the_scene() {
+        let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
+        let sets = s.call("palettes", ()).unwrap();
+        let sets = sets.as_array().unwrap();
+        assert!(sets.len() >= 3 && text(&sets[sets.len() - 1]["name"]) == "Custom");
+        let look = |prefs: Value| s.call("theme", ("overview", false, to_rune(prefs))).unwrap_or_else(|| panic!("{:?}", s.problem("theme")));
+        let plain = look(serde_json::json!({}));
+        assert!(num(&plain["density"], 0.0) > 0.4, "the default glass has enough body for text");
+        // Every set gives four colours, and they differ from set to set.
+        let first = nums(&plain["palette"][0], [0.0; 3]);
+        let other = look(serde_json::json!({"palette": 1}));
+        assert_ne!(first, nums(&other["palette"][0], [0.0; 3]));
+        for i in 0..sets.len() {
+            let t = look(serde_json::json!({"palette": i}));
+            assert_eq!(t["palette"].as_array().unwrap().len(), 4);
+        }
+        // A number from an old file that is out of range falls back to the first set.
+        assert_eq!(first, nums(&look(serde_json::json!({"palette": 99}))["palette"][0], [0.0; 3]));
+        // Custom takes the hues of the sliders.
+        let custom = sets.len() - 1;
+        let red = look(serde_json::json!({"palette": custom, "hue.0": 0.0, "vivid": 1.0}));
+        let c = nums(&red["palette"][0], [0.0; 3]);
+        assert!(c[0] > 0.8 && c[2] < 0.5, "{c:?}");
+        // Sliders move the glass.
+        assert!(num(&look(serde_json::json!({"density": 1.0}))["density"], 0.0) > num(&look(serde_json::json!({"density": 0.0}))["density"], 1.0));
+        assert!(num(&look(serde_json::json!({"blur": 1.0}))["blur"], 0.0) > num(&plain["blur"], 99.0));
+        // The scene follows: no bubbles when they are off, a still field without motion.
+        let scene = s.call("scene", ("overview", 12.0, 1320.0, 860.0, to_rune(serde_json::json!({"bubbles": false, "motion": 0.0, "palette": 2})))).unwrap();
+        assert_eq!(scene["bubbles"].as_array().unwrap().len(), 0);
+        assert_eq!(num(&scene["energy"], 1.0), 0.0);
+        assert_eq!(nums(&scene["palette"][0], [0.0; 3]), nums(&look(serde_json::json!({"palette": 2}))["palette"][0], [0.0; 3]));
+
+        // The Settings screen itself.
+        let data = |ui: Value| serde_json::json!({"engines": [{"id": "claudeAPI", "name": "Claude API"}, {"id": "claudeCLI", "name": "Claude Code CLI"}], "engine": "claudeCLI", "dark": false, "prefs_file": "/tmp/glass.json", "since": 2.0, "ui": ui});
+        let tree = s.call("screen_settings", (to_rune(data(serde_json::json!({}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
+        assert_eq!(text(&tree["title"]), "Settings");
+        let swatches = find(&tree, "swatches");
+        assert_eq!(swatches[0]["options"].as_array().unwrap().len(), sets.len());
+        assert_eq!(find(&tree, "slider").len(), 3, "no colour sliders until Custom is chosen");
+        let tree = s.call("screen_settings", (to_rune(data(serde_json::json!({"prefs.palette": custom, "prefs.hue.1": 0.5}))), 1320.0, 860.0)).unwrap();
+        assert_eq!(find(&tree, "slider").len(), 8);
+        let rows = find(&tree, "row");
+        assert_eq!(rows.len(), 2);
+        assert!(rows[1]["selected"].is_array() && rows[0]["selected"].is_null());
+        assert_eq!(rows[0]["on"], serde_json::json!(["settings.engine", "claudeAPI"]));
+    }
+
+    #[test]
     fn the_scene_moves_and_stays_on_screen() {
         let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
         let mut seen = vec![];
         for t in [0.0, 10.0, 137.5, 4000.0] {
-            let scene = s.call("scene", ("overview", t, 1320.0, 860.0));
+            let scene = s.call("scene", ("overview", t, 1320.0, 860.0, to_rune(serde_json::json!({}))));
             assert!(scene.is_some(), "{:?}", s.problem("scene"));
             let scene = scene.unwrap();
             let bubbles = scene["bubbles"].as_array().unwrap();
@@ -539,7 +599,7 @@ mod tests {
         let (_, error) = s.watch(3.0).unwrap();
         assert!(error);
         assert_eq!(s.origin, "built-in");
-        assert_eq!(s.call("nav", ()).unwrap().as_array().unwrap().len(), 7);
+        assert_eq!(s.call("nav", ()).unwrap().as_array().unwrap().len(), 8);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

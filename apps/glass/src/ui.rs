@@ -45,8 +45,8 @@ pub struct Theme {
 
 impl Theme {
     /// Reads the script's theme for one screen and hands the optics to the shader.
-    pub fn load(script: &GlassScript, section: &str, dark: bool, layer: &mut GlassLayer) -> Theme {
-        let t = script.cached(&format!("theme/{section}/{dark}"), |s| s.call("theme", (section.to_string(), dark)));
+    pub fn load(script: &GlassScript, section: &str, dark: bool, prefs: &Value, layer: &mut GlassLayer) -> Theme {
+        let t = script.once("theme", &format!("{section}/{dark}/{prefs}"), |s| s.call("theme", (section.to_string(), dark, crate::script::to_rune(prefs.clone()))));
         let accent = nums(&t["accent"], [1.0, 0.33, 0.58]);
         // The colours glide when the screen changes.
         let ease = 0.06;
@@ -62,6 +62,7 @@ impl Theme {
         }
         layer.optics = [num(&t["blur"], 22.0), num(&t["refraction"], 34.0), num(&t["rim"], 1.0), if dark { 1.0 } else { 0.0 }];
         layer.energy = num(&t["energy"], 1.0);
+        layer.density = num(&t["density"], if dark { 0.5 } else { 0.46 }).clamp(0.0, 0.95);
         let ink = if dark { Color32::WHITE } else { Color32::from_rgb(18, 20, 32) };
         Theme {
             accent: rgb(accent),
@@ -71,8 +72,8 @@ impl Theme {
             bubble_tint: num(&t["bubble_tint"], 0.2),
             pill_tint: num(&t["pill_tint"], 0.78),
             text: alpha(ink, 0.96),
-            soft: alpha(ink, 0.66),
-            faint: alpha(ink, 0.42),
+            soft: alpha(ink, 0.72),
+            faint: alpha(ink, 0.5),
             well: alpha(ink, if dark { 0.12 } else { 0.06 }),
             line: alpha(ink, 0.16),
         }
@@ -95,6 +96,8 @@ pub struct Cx<'a> {
 }
 
 pub const ROUNDED: &str = "rounded";
+pub const SEMIBOLD: &str = "semibold";
+pub const BOLD: &str = "bold";
 
 pub fn font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
@@ -108,24 +111,29 @@ pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
 
-/// Paints text. `weight` 0 is regular; 1 and 2 thicken the strokes (the system font file
-/// holds one weight only, so bold is drawn by overprinting a hair to the side).
-pub fn paint_text(painter: &Painter, pos: Pos2, anchor: Align2, s: &str, id: FontId, color: Color32, weight: u8) -> Rect {
-    let step = (id.size / 34.0).clamp(0.3, 0.9);
-    let rect = painter.text(pos, anchor, s, id.clone(), color);
-    for i in 1..=weight {
-        painter.text(pos + vec2(step * i as f32, 0.0), anchor, s, id.clone(), color);
+/// The cut of the system font for a weight: 0 regular, 1 semibold, 2 bold. Rounded and
+/// monospaced text keep their own family.
+fn weighted(id: FontId, weight: u8) -> FontId {
+    match (weight, &id.family) {
+        (1, FontFamily::Proportional) => FontId::new(id.size, FontFamily::Name(SEMIBOLD.into())),
+        (2.., FontFamily::Proportional) => FontId::new(id.size, FontFamily::Name(BOLD.into())),
+        _ => id,
     }
-    rect
+}
+
+/// Paints text. `weight` 0 is regular, 1 semibold, 2 bold.
+pub fn paint_text(painter: &Painter, pos: Pos2, anchor: Align2, s: &str, id: FontId, color: Color32, weight: u8) -> Rect {
+    painter.text(pos, anchor, s, weighted(id, weight), color)
 }
 
 /// A line of text in the flow of a layout.
 pub fn label(ui: &mut Ui, s: &str, id: FontId, color: Color32, weight: u8) -> Response {
+    let id = weighted(id, weight);
     let galley = ui.painter().layout_no_wrap(s.to_string(), id.clone(), color);
     let width = galley.size().x.min(ui.available_width().max(8.0));
-    let (rect, response) = ui.allocate_exact_size(vec2(width + weight as f32, galley.size().y), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, galley.size().y), Sense::hover());
     let painter = ui.painter().with_clip_rect(rect.expand2(vec2(1.0, 3.0)).intersect(ui.clip_rect()));
-    paint_text(&painter, rect.left_top(), Align2::LEFT_TOP, s, id, color, weight);
+    painter.text(rect.left_top(), Align2::LEFT_TOP, s, id, color);
     response
 }
 
@@ -406,6 +414,84 @@ pub fn toggle(cx: &Cx, ui: &mut Ui, id: &str, on: &mut bool, tint: Color32) -> R
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A slider from 0.0 to 1.0. With `rainbow` its track shows every hue and the thumb takes
+/// the colour under it.
+pub fn slider(cx: &Cx, ui: &mut Ui, id: &str, title: &str, value: &mut f64, tint: Color32, rainbow: bool) -> Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+    let o = ui.opacity();
+    let painter = ui.painter().clone();
+    painter.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, title, font(13.5), alpha(cx.theme.text, o));
+    let track = Rect::from_min_max(pos2(rect.left() + 128.0, rect.center().y - 3.0), pos2(rect.right() - 12.0, rect.center().y + 3.0));
+    let response = ui.interact(track.expand2(vec2(10.0, 12.0)), ui.id().with(id), Sense::click_and_drag());
+    if let Some(at) = response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked() || response.is_pointer_button_down_on()) {
+        *value = (((at.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0) as f64 * 200.0).round() / 200.0;
+    }
+    let t = value.clamp(0.0, 1.0) as f32;
+    let x = track.left() + track.width() * t;
+    let hue = |h: f32| {
+        let c = egui::ecolor::Hsva::new(h, 0.85, 1.0, 1.0);
+        Color32::from(c)
+    };
+    let knob = if rainbow {
+        let steps = 48;
+        for i in 0..steps {
+            let a = track.left() + track.width() * i as f32 / steps as f32;
+            let b = track.left() + track.width() * (i + 1) as f32 / steps as f32 + 0.5;
+            let radius = if i == 0 { CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 } } else if i == steps - 1 { CornerRadius { nw: 0, sw: 0, ne: 3, se: 3 } } else { CornerRadius::ZERO };
+            painter.rect_filled(Rect::from_min_max(pos2(a, track.top()), pos2(b, track.bottom())), radius, alpha(hue((i as f32 + 0.5) / steps as f32), o));
+        }
+        hue(t)
+    } else {
+        painter.rect_filled(track, 3.0, alpha(cx.theme.text, 0.16 * o));
+        painter.rect_filled(Rect::from_min_max(track.min, pos2(x, track.bottom())), 3.0, alpha(tint, o));
+        Color32::WHITE
+    };
+    let grow = ui.ctx().animate_bool_with_time(ui.id().with(id).with("grab"), response.hovered() || response.dragged(), 0.12);
+    painter.circle_filled(pos2(x, track.center().y + 1.0), 10.5 + grow, alpha(Color32::BLACK, 0.16 * o));
+    painter.circle_filled(pos2(x, track.center().y), 9.5 + grow, alpha(Color32::WHITE, o));
+    if rainbow {
+        painter.circle_filled(pos2(x, track.center().y), 6.0 + grow, alpha(knob, o));
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Palettes to pick from: each tile shows its colours as drops and its name. Returns the
+/// tile that was clicked.
+pub fn swatches(cx: &Cx, ui: &mut Ui, id: &str, options: &[(String, Vec<Color32>)], chosen: usize, tint: Color32) -> Option<usize> {
+    let gap = 10.0;
+    let width = ui.available_width();
+    let columns = ((width + gap) / (132.0 + gap)).floor().clamp(2.0, 4.0);
+    let each = (width - gap * (columns - 1.0)) / columns;
+    let rows = (options.len() as f32 / columns).ceil();
+    let (area, _) = ui.allocate_exact_size(vec2(width, rows * 78.0 + (rows - 1.0).max(0.0) * gap), Sense::hover());
+    let o = ui.opacity();
+    let painter = ui.painter().clone();
+    let mut clicked = None;
+    for (i, (name, colors)) in options.iter().enumerate() {
+        let col = (i as f32) % columns;
+        let line = (i as f32 / columns).floor();
+        let rect = Rect::from_min_size(pos2(area.left() + col * (each + gap), area.top() + line * (78.0 + gap)), vec2(each, 78.0));
+        let response = ui.interact(rect, ui.id().with((id, i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let on = i == chosen;
+        let over = ui.ctx().animate_bool_with_time(ui.id().with((id, i, "over")), response.hovered(), 0.15);
+        painter.rect(rect, 16.0, alpha(cx.theme.text, (if on { 0.10 } else { 0.05 } + 0.05 * over) * o), Stroke::new(if on { 2.0 } else { 1.0 }, if on { alpha(tint, o) } else { alpha(cx.theme.text, 0.12 * o) }), StrokeKind::Inside);
+        let n = colors.len().max(1) as f32;
+        let r = 12.0;
+        let stride = 17.0;
+        let start = rect.center().x - (n - 1.0) * stride / 2.0;
+        for (k, c) in colors.iter().enumerate() {
+            let at = pos2(start + k as f32 * stride, rect.top() + 28.0);
+            painter.circle_filled(at, r + 1.5, alpha(Color32::WHITE, 0.9 * o));
+            painter.circle_filled(at, r, alpha(*c, o));
+        }
+        paint_text(&painter, pos2(rect.center().x, rect.bottom() - 17.0), Align2::CENTER_CENTER, name, font(12.5), alpha(cx.theme.text, o), if on { 1 } else { 0 });
+        if response.clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
 /// A tick box for a list row.
 pub fn tick(cx: &Cx, ui: &mut Ui, on: bool, tint: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
@@ -462,31 +548,45 @@ pub fn style(ctx: &egui::Context, theme: &Theme) {
 }
 
 /// Loads the system fonts from the Mac (they are not ours to ship): SF, SF Rounded, SF Mono.
-pub fn fonts(ctx: &egui::Context) {
+pub fn fonts(ctx: &egui::Context, crisp: bool) {
+    use egui::epaint::text::VariationCoords;
     let mut defs = egui::FontDefinitions::default();
-    let mut add = |name: &str, path: &str| -> bool {
+    let base = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    // The system font is one variable file. Each weight is its own cut of it, at the optical
+    // size made for small text, so bold is a real bold and not a smeared regular.
+    let mut cut = |name: &str, path: &str, weight: f32, optical: f32| -> bool {
         match std::fs::read(path) {
             Ok(bytes) => {
-                defs.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+                let mut data = egui::FontData::from_owned(bytes);
+                data.tweak.coords = VariationCoords::new([(b"wght", weight), (b"opsz", optical)]);
+                // As macOS draws text: the true outlines at their true places. "Crisp" in
+                // Settings snaps the letters to whole pixels instead: sharper stems on a 1x
+                // display, at the price of uneven gaps between letters.
+                data.tweak.hinting = Some(crisp);
+                data.tweak.subpixel_binning = Some(!crisp);
+                defs.font_data.insert(name.into(), std::sync::Arc::new(data));
                 true
             }
             Err(_) => false,
         }
     };
-    let sf = add("sf", "/System/Library/Fonts/SFNS.ttf");
-    let round = add("sf-rounded", "/System/Library/Fonts/SFNSRounded.ttf");
-    let mono_ = add("sf-mono", "/System/Library/Fonts/SFNSMono.ttf");
-    let base = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let mut proportional = base.clone();
-    if sf {
-        proportional.insert(0, "sf".into());
-    }
-    let mut rounded_ = proportional.clone();
-    if round {
-        rounded_.insert(0, "sf-rounded".into());
-    }
-    defs.families.insert(FontFamily::Proportional, proportional);
-    defs.families.insert(FontFamily::Name(ROUNDED.into()), rounded_);
+    let sf = "/System/Library/Fonts/SFNS.ttf";
+    let family = |name: &str, have: bool| {
+        let mut list = base.clone();
+        if have {
+            list.insert(0, name.into());
+        }
+        list
+    };
+    let regular = family("sf", cut("sf", sf, 460.0, 17.0));
+    let semibold = family("sf-semibold", cut("sf-semibold", sf, 600.0, 17.0));
+    let bold = family("sf-bold", cut("sf-bold", sf, 700.0, 28.0));
+    let round = family("sf-rounded", cut("sf-rounded", "/System/Library/Fonts/SFNSRounded.ttf", 680.0, 28.0));
+    let mono_ = cut("sf-mono", "/System/Library/Fonts/SFNSMono.ttf", 450.0, 17.0);
+    defs.families.insert(FontFamily::Proportional, regular);
+    defs.families.insert(FontFamily::Name(SEMIBOLD.into()), semibold);
+    defs.families.insert(FontFamily::Name(BOLD.into()), bold);
+    defs.families.insert(FontFamily::Name(ROUNDED.into()), round);
     if mono_ {
         defs.families.entry(FontFamily::Monospace).or_default().insert(0, "sf-mono".into());
     }

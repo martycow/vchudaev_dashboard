@@ -10,6 +10,7 @@
 // ---- Navigation -----------------------------------------------------------------------------
 
 // The sidebar, top to bottom: [id, title, icon, colour].
+// Command+1…7 pick the first seven, Command+comma opens Settings.
 pub fn nav() {
     [
         ["overview", "Overview", "sparkles", [1.00, 0.33, 0.58]],
@@ -19,6 +20,8 @@ pub fn nav() {
         ["site", "Site", "globe", [0.16, 0.74, 0.76]],
         ["publish", "Publish", "arrow-up", [0.24, 0.80, 0.42]],
         ["analytics", "Analytics", "chart", [0.42, 0.40, 0.98]],
+        // "foot" pins an item to the bottom of the sidebar.
+        ["settings", "Settings", "gear", [0.45, 0.50, 0.62], "foot"],
     ]
 }
 
@@ -33,26 +36,59 @@ fn accent_of(section) {
 
 // ---- Theme ----------------------------------------------------------------------------------
 
+// The colour sets you can pick in Settings. `clouds` are the four colour clouds behind the
+// glass, each as [hue, saturation, lightness] from 0.0 to 1.0. Add your own set here and it
+// shows up in Settings at once. "Custom" must stay last: its hues come from the sliders.
+pub fn palettes() {
+    [
+        #{ name: "Aurora", clouds: [[0.62, 0.92, 0.58], [0.87, 0.92, 0.58], [0.12, 0.92, 0.58], [0.37, 0.92, 0.58]] },
+        #{ name: "Sunset", clouds: [[0.98, 0.95, 0.60], [0.06, 0.95, 0.58], [0.12, 0.95, 0.60], [0.88, 0.85, 0.60]] },
+        #{ name: "Ocean", clouds: [[0.60, 0.90, 0.55], [0.53, 0.88, 0.52], [0.66, 0.85, 0.60], [0.47, 0.80, 0.50]] },
+        #{ name: "Forest", clouds: [[0.36, 0.70, 0.46], [0.27, 0.72, 0.50], [0.45, 0.65, 0.44], [0.17, 0.75, 0.52]] },
+        #{ name: "Candy", clouds: [[0.92, 0.95, 0.70], [0.78, 0.90, 0.70], [0.54, 0.90, 0.66], [0.13, 0.95, 0.66]] },
+        #{ name: "Graphite", clouds: [[0.62, 0.14, 0.52], [0.58, 0.10, 0.42], [0.66, 0.16, 0.60], [0.60, 0.08, 0.48]] },
+        #{ name: "Custom", clouds: [[0.62, 0.92, 0.58], [0.87, 0.92, 0.58], [0.12, 0.92, 0.58], [0.37, 0.92, 0.58]] },
+    ]
+}
+
+// The clouds in use: the chosen set, or your own four hues. `prefs` is what Settings holds:
+// palette (a number), hue.0 … hue.3, vivid, density, blur, motion, bubbles, crisp, appearance.
+fn clouds_of(prefs) {
+    let all = palettes();
+    let chosen = held(prefs, "palette", 0);
+    if chosen < 0 || chosen >= all.len() {
+        return all[0].clouds;
+    }
+    let clouds = all[chosen].clouds;
+    if chosen != all.len() - 1 {
+        return clouds;
+    }
+    let vivid = held(prefs, "vivid", 0.85);
+    let out = [];
+    for i in 0..4 {
+        out.push([held(prefs, `hue.${i}`, clouds[i][0]), 0.25 + 0.72 * vivid, 0.58]);
+    }
+    out
+}
+
 // How the glass and the colour field behind it look on one screen.
-pub fn theme(section, dark) {
+pub fn theme(section, dark, prefs) {
     let accent = accent_of(section);
     #{
         accent: accent,
-        // The four colour clouds of the aurora.
-        palette: [
-            [0.22, 0.38, 1.00],
-            [0.66, 0.26, 0.95],
-            [0.10, 0.72, 0.86],
-            [1.00, 0.36, 0.52],
-        ],
+        // The four colour clouds behind the glass.
+        palette: clouds_of(prefs).iter().map(|c| hsl(c[0], c[1], c[2])).collect::<Vec>(),
         // Frost: how far the glass spreads what is behind it.
-        blur: 22.0,
+        blur: lerp(6.0, 42.0, held(prefs, "blur", 0.45)),
         // Lens: how far the edge of a panel bends the background.
         refraction: 34.0,
         // Edge light, 0.0 (flat) to about 1.5 (wet).
         rim: if dark { 1.0 } else { 0.8 },
         // Life in the background: bands and drifting lights.
-        energy: 1.0,
+        energy: held(prefs, "motion", 0.6) / 0.6,
+        // Body: how much of a pane is milky glass and how much is the colour behind it.
+        // More body makes text easier to read.
+        density: lerp(0.18, 0.82, held(prefs, "density", if dark { 0.52 } else { 0.48 })),
         panel_radius: 30.0,
         bubble_radius: 24.0,
         // How strongly a coloured bubble takes its colour.
@@ -122,6 +158,14 @@ pub fn layout(section, w, h, detail) {
             out["repo.1"] = [x + half + gap, y, half, top];
             out["repo.2"] = [x, y + top + gap, half, ch - top - gap];
             out["repo.3"] = [x + half + gap, y + top + gap, half, ch - top - gap];
+        }
+        "settings" => {
+            let left = clamp(cw * 0.47, 380.0, 580.0);
+            let rw = cw - left - gap;
+            let top = clamp(ch * 0.50, 290.0, 330.0);
+            out["colours"] = [x, y, left, ch];
+            out["glass"] = [x + left + gap, y, rw, top];
+            out["app"] = [x + left + gap, y + top + gap, rw, ch - top - gap];
         }
         "analytics" => {
             row(out, "stat", x, y, cw, 150.0, 4, gap);
@@ -255,7 +299,7 @@ mod tone {
 // `nodes` are placed things (they carry a rect): "stat", "panel", "plain".
 // Inside a panel go items: title, heading, text, space, empty, bar, row, chart, plot, scroll,
 // hscroll, hbox, columns, indent, button, segments, search, field, editor, well, toggle, tick,
-// chip, stage, pill, tag, head, grid.
+// chip, stage, pill, tag, head, grid, slider (0.0 to 1.0), swatches (colour sets to pick).
 // A control with `bind: "some.key"` keeps its value in data.ui["some.key"].
 // A control with `on: [...]` asks the app for an action when it is clicked:
 //   ["go", section]  ["set", key, value]  ["unset", key]  ["toast", text]  ["reload"]  ["do", [actions]]
@@ -264,6 +308,7 @@ mod tone {
 //   ["compose.pick", id] ["compose.run"] ["compose.save"]
 //   ["site.set", path, "text" | "number" | "list"] ["site.set_bool", path, value] ["site.check"] ["site.build"]
 //   ["publish.refresh"] ["publish.regen"] ["publish.ask", repo] ["publish.cancel"] ["publish.push", repo]
+//   ["prefs.reset"] ["script.open"] ["settings.engine", id]
 
 // A value the controls hold, or `otherwise` when nobody touched the control yet.
 fn held(ui, key, otherwise) {
@@ -1081,6 +1126,132 @@ pub fn screen_analytics(data, w, h) {
     }
 }
 
+// ---- Settings -------------------------------------------------------------------------------
+
+fn slider(label, key, otherwise, color) {
+    #{ kind: "slider", label: label, bind: key, otherwise: otherwise, color: color }
+}
+
+// `data`: engines: [id, name]..., engine (the id in use), dark, prefs_file.
+// Everything here is kept in data.ui under "prefs.*"; theme() and scene() read it as `prefs`.
+pub fn screen_settings(data, w, h) {
+    let slots = layout("settings", w, h, 0.0);
+    let ui = data.ui;
+    let grey = accent_of("settings");
+    let blue = tone::blue();
+    let all = palettes();
+    let chosen = held(ui, "prefs.palette", 0);
+    let custom = chosen == all.len() - 1;
+
+    // What each set looks like: the custom one shows the hues of its sliders.
+    let options = [];
+    let n = 0;
+    for p in all {
+        let clouds = if n == all.len() - 1 {
+            let vivid = held(ui, "prefs.vivid", 0.85);
+            let own = [];
+            for i in 0..4 {
+                own.push([held(ui, `prefs.hue.${i}`, p.clouds[i][0]), 0.25 + 0.72 * vivid, 0.58]);
+            }
+            own
+        } else {
+            p.clouds
+        };
+        options.push(#{ name: p.name, colors: clouds.iter().map(|c| hsl(c[0], c[1], c[2])).collect::<Vec>() });
+        n += 1;
+    }
+
+    let own = if custom {
+        let defaults = all[all.len() - 1].clouds;
+        let rows = [space(10.0), #{ kind: "title", icon: "sliders", text: "Your colours", color: blue }];
+        for i in 0..4 {
+            rows.push(#{ kind: "slider", label: `Cloud ${i + 1}`, bind: `prefs.hue.${i}`, otherwise: defaults[i][0], rainbow: true });
+        }
+        rows.push(slider("Vividness", "prefs.vivid", 0.85, blue));
+        rows
+    } else {
+        [space(10.0), caption("Pick Custom to mix your own four colours.")]
+    };
+
+    let engines = data.engines.iter().map(|e| #{
+        kind: "row",
+        key: e.id,
+        h: 40.0,
+        selected: if e.id == data.engine { mix(blue, tone::white(), 0.1) } else { () },
+        lead: #{ kind: "icon", icon: "cpu", color: blue },
+        title: e.name,
+        size: 13.0,
+        on: ["settings.engine", e.id],
+    }).collect::<Vec>();
+
+    #{
+        title: "Settings",
+        subtitle: "The look of this window. Every change shows at once and is kept.",
+        tools: [button("reload", "Reset look", ["prefs.reset"])],
+        nodes: [
+            #{
+                kind: "panel",
+                key: "colours",
+                rect: slots["colours"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "sparkles", text: "Colour palette", color: accent_of("overview") },
+                        caption("The colour clouds behind the glass. They drift slowly around these colours."),
+                        space(4.0),
+                        #{ kind: "swatches", bind: "prefs.palette", options: options, color: blue },
+                        own,
+                    ],
+                }],
+            },
+            #{
+                kind: "panel",
+                key: "glass",
+                rect: slots["glass"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "stack", text: "Glass and text", color: tone::teal() },
+                        slider("Glass body", "prefs.density", if data.dark { 0.52 } else { 0.48 }, tone::teal()),
+                        caption("More body: calmer panels and sharper text. Less: more colour shows through."),
+                        space(4.0),
+                        #{
+                            kind: "hbox",
+                            items: [text("Crisp text"), caption("snap letters to pixels; off draws them as macOS does")],
+                            right: [#{ kind: "toggle", bind: "prefs.crisp", color: tone::teal() }],
+                        },
+                        slider("Frost", "prefs.blur", 0.45, tone::teal()),
+                        slider("Motion", "prefs.motion", 0.6, tone::teal()),
+                        #{
+                            kind: "hbox",
+                            items: [text("Soap bubbles")],
+                            right: [#{ kind: "toggle", id: "bubbles", value: held(ui, "prefs.bubbles", true), color: tone::teal(), on: ["set", "prefs.bubbles", !held(ui, "prefs.bubbles", true)] }],
+                        },
+                    ],
+                }],
+            },
+            #{
+                kind: "panel",
+                key: "app",
+                rect: slots["app"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "gear", text: "App", color: grey },
+                        #{ kind: "hbox", items: [text("Appearance")], right: [#{ kind: "segments", bind: "prefs.appearance", options: ["System", "Light", "Dark"], color: blue }] },
+                        space(6.0),
+                        soft("Compose writes with"),
+                        engines,
+                        space(6.0),
+                        #{ kind: "hbox", items: [text("Interface script"), caption("glass.rn, Rune")], right: [button("code", "Open script", ["script.open"])] },
+                        caption(`Kept in ${data.prefs_file}`),
+                    ],
+                }],
+            },
+        ],
+    }
+}
+
 // ---- The living scene -----------------------------------------------------------------------
 
 // Soap bubbles that rise slowly in front of the interface. A generator: it hands out one
@@ -1110,22 +1281,28 @@ fn bubbles(section, t, w, h) {
     }
 }
 
-// Called every frame: t is seconds since the app started.
-pub fn scene(section, t, w, h) {
+// Called every frame: t is seconds since the app started, `prefs` is what Settings holds.
+pub fn scene(section, t, w, h, prefs) {
+    // 1.0 is the motion the look was drawn for; the slider in Settings runs from still to lively.
+    let life = held(prefs, "motion", 0.6) / 0.6;
     let list = [];
-    for b in bubbles(section, t, w, h) {
-        list.push(b);
+    if held(prefs, "bubbles", true) {
+        for b in bubbles(section, t, w, h) {
+            list.push(b);
+        }
     }
-    // The colour clouds turn slowly through the spectrum, each a quarter turn apart.
+    // The colour clouds sway a little around the colours of the chosen palette.
     let palette = [];
-    for i in 0..4 {
-        let hue = 0.62 + 0.25 * (i as f64) + 0.035 * sin(t * 0.11 + (i as f64) * 1.7);
-        palette.push(hsl(hue, 0.92, 0.58));
+    let i = 0;
+    for c in clouds_of(prefs) {
+        let hue = c[0] + 0.035 * life * sin(t * 0.11 + (i as f64) * 1.7);
+        palette.push(hsl(hue, c[1], c[2]));
+        i += 1;
     }
     #{
         bubbles: list,
         palette: palette,
         // The background breathes.
-        energy: 1.0 + 0.18 * sin(t * 0.23),
+        energy: life * (1.0 + 0.18 * sin(t * 0.23)),
     }
 }

@@ -8,7 +8,7 @@ use bevy::prelude::Resource;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-pub const SECTIONS: [&str; 7] = ["overview", "applications", "cards", "compose", "site", "publish", "analytics"];
+pub const SECTIONS: [&str; 8] = ["overview", "applications", "cards", "compose", "site", "publish", "analytics", "settings"];
 
 /// Results of background work, sent to the window.
 pub enum Msg {
@@ -70,7 +70,12 @@ pub struct Dash {
     pub section_since: f64,
     pub now: f64,
     pub dark: bool,
+    /// What macOS itself is set to; `dark` follows it unless Settings says otherwise.
+    pub system_dark: bool,
+    /// The look preferences as they are on disk, to save them only when they change.
+    prefs_saved: String,
     pub fonts_ready: bool,
+    pub fonts_crisp: bool,
     pub tx: Sender<Msg>,
     rx: Mutex<Receiver<Msg>>,
     pub toasts: Vec<Toast>,
@@ -90,6 +95,11 @@ pub struct Dash {
     pub ui: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Where this edition keeps its look preferences, next to the app's own settings.
+pub fn prefs_file() -> std::path::PathBuf {
+    crate::model::Settings::data_dir().join("glass.json")
+}
+
 fn system_is_dark() -> bool {
     match std::env::var("GLASS_APPEARANCE").as_deref() {
         Ok("light") => false,
@@ -102,13 +112,24 @@ impl Dash {
     pub fn new() -> Dash {
         let (tx, rx) = channel();
         let section = std::env::var("GLASS_SECTION").ok().filter(|s| SECTIONS.contains(&s.as_str())).unwrap_or_else(|| "overview".into());
-        Dash {
+        // The look preferences of this edition: the keys "prefs.*" of the controls.
+        let mut ui = serde_json::Map::new();
+        if let Some(saved) = std::fs::read_to_string(prefs_file()).ok().and_then(|t| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&t).ok()) {
+            for (key, value) in saved {
+                ui.insert(format!("prefs.{key}"), value);
+            }
+        }
+        let system_dark = system_is_dark();
+        let mut dash = Dash {
             store: Store::load(),
             section,
             section_since: 0.0,
             now: 0.0,
-            dark: system_is_dark(),
+            dark: system_dark,
+            system_dark,
+            prefs_saved: String::new(),
             fonts_ready: false,
+            fonts_crisp: false,
             tx,
             rx: Mutex::new(rx),
             toasts: vec![],
@@ -122,7 +143,35 @@ impl Dash {
             compose: ComposeUi::default(),
             site: SiteUi::default(),
             publish: PublishUi::default(),
-            ui: Default::default(),
+            ui,
+        };
+        dash.prefs_saved = dash.prefs().to_string();
+        dash
+    }
+
+    /// The look preferences, as the script gets them: "prefs.blur" becomes `blur`.
+    pub fn prefs(&self) -> serde_json::Value {
+        let mut out = serde_json::Map::new();
+        for (key, value) in &self.ui {
+            if let Some(name) = key.strip_prefix("prefs.") {
+                out.insert(name.to_string(), value.clone());
+            }
+        }
+        serde_json::Value::Object(out)
+    }
+
+    /// Writes the preferences to disk when they changed. Snapshots never write.
+    pub fn save_prefs(&mut self) {
+        let prefs = self.prefs();
+        let now = prefs.to_string();
+        if now == self.prefs_saved {
+            return;
+        }
+        self.prefs_saved = now;
+        if std::env::var("GLASS_SNAPSHOT").is_err() {
+            if let Ok(text) = serde_json::to_string_pretty(&prefs) {
+                let _ = std::fs::write(prefs_file(), text);
+            }
         }
     }
 

@@ -74,6 +74,8 @@ pub struct GlassLayer {
     /// blur, refraction, rim light, dark
     pub optics: [f32; 4],
     pub energy: f32,
+    /// How much of the glass is its own body, 0.0 (clear) to 1.0 (solid).
+    pub density: f32,
     pub pointer: egui::Pos2,
     pub pressed: bool,
 }
@@ -130,7 +132,7 @@ fn sync(
     d.frame = Vec4::new(time.elapsed_secs(), layer.panes.len() as f32, w, h);
     d.optics = Vec4::from_array(layer.optics);
     d.pointer = Vec4::new(layer.pointer.x, layer.pointer.y, if layer.pressed { 1.0 } else { 0.0 }, layer.energy);
-    d.accent = Vec3::from_array(layer.accent).extend(1.0);
+    d.accent = Vec3::from_array(layer.accent).extend(layer.density);
     for i in 0..4 {
         d.palette[i] = Vec3::from_array(layer.palette[i]).extend(1.0);
     }

@@ -104,10 +104,12 @@ fn snapshot(mut commands: Commands, mut snap: ResMut<Snapshot>, mut dash: ResMut
 fn frame(mut contexts: EguiContexts, mut dash: ResMut<Dash>, mut script: ResMut<Script>, mut layer: ResMut<GlassLayer>, time: Res<Time>) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let dash = &mut *dash;
-    if !dash.fonts_ready {
+    let crisp = dash.flag("prefs.crisp");
+    if !dash.fonts_ready || dash.fonts_crisp != crisp {
         // New fonts take effect on the next pass, so nothing is drawn in this one.
-        ui::fonts(&ctx);
+        ui::fonts(&ctx, crisp);
         dash.fonts_ready = true;
+        dash.fonts_crisp = crisp;
         ctx.request_repaint();
         return Ok(());
     }
@@ -126,18 +128,32 @@ fn frame(mut contexts: EguiContexts, mut dash: ResMut<Dash>, mut script: ResMut<
             dash.go(SECTIONS[i]);
         }
     }
+    if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
+        dash.go("settings");
+    }
     if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::R)) {
         dash.reload();
         dash.toast("Everything is read again.", false);
     }
 
     layer.begin();
-    let theme = Theme::load(script, &dash.section, dash.dark, &mut layer);
+    // The look preferences from Settings. The script turns them into the theme and the scene.
+    let prefs = dash.prefs();
+    dash.dark = match prefs["appearance"].as_u64() {
+        Some(1) => false,
+        Some(2) => true,
+        _ => dash.system_dark,
+    };
+    let theme = Theme::load(script, &dash.section, dash.dark, &prefs, &mut layer);
     // The script's scene: the colour of the clouds, their life, and the soap bubbles.
-    let scene = script.call("scene", (dash.section.clone(), dash.now, ctx.content_rect().width() as f64, ctx.content_rect().height() as f64)).unwrap_or(Value::Null);
+    let scene = script.call("scene", (dash.section.clone(), dash.now, ctx.content_rect().width() as f64, ctx.content_rect().height() as f64, crate::script::to_rune(prefs.clone()))).unwrap_or(Value::Null);
     if let Some(palette) = scene["palette"].as_array().filter(|p| p.len() == 4) {
         for (i, c) in palette.iter().enumerate() {
-            layer.palette[i] = nums(c, layer.palette[i]);
+            // Glide, so a new palette pours in instead of snapping.
+            let to = nums(c, layer.palette[i]);
+            for k in 0..3 {
+                layer.palette[i][k] += (to[k] - layer.palette[i][k]) * 0.08;
+            }
         }
     }
     if scene["energy"].is_number() {
@@ -194,6 +210,9 @@ fn frame(mut contexts: EguiContexts, mut dash: ResMut<Dash>, mut script: ResMut<
     for action in &asked {
         act::run(dash, action);
     }
+    if !ctx.input(|i| i.pointer.primary_down()) {
+        dash.save_prefs();
+    }
     toasts(&mut cx, dash, &ctx);
     // Soap bubbles drift in front of everything; text stays on top of them.
     for b in scene["bubbles"].as_array().map(|b| b.as_slice()).unwrap_or(&[]).iter().take(12) {
@@ -221,7 +240,16 @@ fn sidebar(cx: &mut Cx, dash: &mut Dash, root: &mut Ui, rect: Rect) {
     let first = top + 56.0;
     let step = 42.0;
     let chosen = items.iter().position(|i| text(&i[0]) == dash.section).unwrap_or(0);
-    let target = first + chosen as f32 * step;
+    // An item marked "foot" sits at the bottom, above the script line.
+    let place_of = |i: usize| -> f32 {
+        if text(&items[i][4]) == "foot" {
+            let after = items[i + 1..].iter().filter(|x| text(&x[4]) == "foot").count();
+            rect.bottom() - 62.0 - 36.0 - after as f32 * step
+        } else {
+            first + items[..i].iter().filter(|x| text(&x[4]) != "foot").count() as f32 * step
+        }
+    };
+    let target = if items.is_empty() { first } else { place_of(chosen) };
     if dash.pill_at < 0.0 {
         dash.pill_from = target;
         dash.pill_at = target;
@@ -240,7 +268,7 @@ fn sidebar(cx: &mut Cx, dash: &mut Dash, root: &mut Ui, rect: Rect) {
 
     for (i, item) in items.iter().enumerate() {
         let id = text(&item[0]);
-        let cell = Rect::from_min_size(pos2(rect.left() + 10.0, first + i as f32 * step), vec2(rect.width() - 20.0, 36.0));
+        let cell = Rect::from_min_size(pos2(rect.left() + 10.0, place_of(i)), vec2(rect.width() - 20.0, 36.0));
         let response = root.interact(cell, Id::new(("nav", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let on = i == chosen;
         let over = root.ctx().animate_bool_with_time(Id::new(("nav-over", i)), response.hovered() && !on, 0.15);

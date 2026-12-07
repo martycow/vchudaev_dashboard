@@ -135,7 +135,7 @@ fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
 
         // Glass body.
         let body = mix(vec3(1.0), vec3(0.03, 0.035, 0.07), dark);
-        var glass = mix(back, body, mix(0.30, 0.34, dark));
+        var glass = mix(back, body, u.accent.a);
         let luma = dot(glass, vec3(0.299, 0.587, 0.114));
         glass = mix(vec3(luma), glass, 1.25);
         glass = mix(glass, u.tint[i].rgb, shape.y);

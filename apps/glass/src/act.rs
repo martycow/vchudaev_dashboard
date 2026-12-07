@@ -54,6 +54,28 @@ pub fn run(dash: &mut Dash, action: &Value) {
             dash.ui.remove(&arg(action, 1));
         }
         "toast" => dash.toast(arg(action, 1), action[2] == true),
+        // The look goes back to what the script gives when nobody chose anything.
+        "prefs.reset" => {
+            dash.ui.retain(|key, _| !key.starts_with("prefs."));
+            dash.toast("The look is back to its defaults.", false);
+        }
+        "script.open" => {
+            let path = dash.store.settings.repo_path("manager").join("apps/glass/scripts/glass.rn").to_string_lossy().to_string();
+            std::thread::spawn(move || {
+                crate::shell::run("open", &["-t", &path], None, None);
+            });
+        }
+        // Which AI writes in Compose. The main app reads the same setting.
+        "settings.engine" => {
+            let id = arg(action, 1);
+            if let Some(engine) = crate::ai::PROVIDERS.iter().find(|p| p.0 == id) {
+                if dash.store.settings.provider != id {
+                    dash.store.settings.provider = id;
+                    dash.store.settings.save();
+                    dash.toast(format!("Compose now uses {}.", engine.1), false);
+                }
+            }
+        }
         "reload" => {
             dash.reload();
             dash.toast("Everything is read again.", false);

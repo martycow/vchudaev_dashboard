@@ -23,7 +23,7 @@ Bundle: `scripts/build_app.sh` writes `build/vchudaev Dashboard Glass.app`.
 - **Rune**: `scripts/glass.rn` is the interface. It decides the navigation, the theme
   of each section, where every panel sits, the springs and the scene (soap bubbles
   from a generator, colour clouds that turn with time), and it builds all seven
-  screens: each `screen_*` function gets the app's data and returns a tree of
+  screens and Settings: each `screen_*` function gets the app's data and returns a tree of
   panels, rows, fields and buttons. The comment block "Building blocks of a
   screen" in the script lists every node and every action.
 - **Rust draws and acts**: `src/feed.rs` hands the data to the script,
@@ -35,9 +35,22 @@ Bundle: `scripts/build_app.sh` writes `build/vchudaev Dashboard Glass.app`.
   falls back to the built-in copy; a function that fails at run time shows its
   error in place of the screen. A screen is rebuilt only when its data changes.
 
+## Settings
+
+The gear at the bottom of the sidebar opens Settings: colour palette (six sets and
+your own four colours), glass body, frost, motion, soap bubbles, crisp text,
+appearance, and the AI that Compose uses. The look is kept in `glass.json` in the
+app's data folder (`~/Library/Application Support/vchudaev-dashboard`, or
+`VSM_DATA_DIR`). The script reads it as `prefs` in `theme()` and `scene()`; add a
+colour set in `palettes()` and it shows up in Settings.
+
+Text is the system font (SF) in true weights, drawn unhinted at sub-pixel places,
+as macOS draws it. "Crisp text" snaps letters to pixels instead.
+
 ## Keys
 
 - `Cmd+1` … `Cmd+7`: sections
+- `Cmd+,`: Settings
 - `Cmd+R`: reload data
 
 ## Debug

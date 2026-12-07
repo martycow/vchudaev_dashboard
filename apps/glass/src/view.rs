@@ -374,6 +374,23 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
                 }
             }
         }
+        "slider" => {
+            let key = text(&node["bind"]);
+            let before = d.st.get(&key).and_then(|v| v.as_f64()).unwrap_or(node["otherwise"].as_f64().unwrap_or(0.5));
+            let mut value = before;
+            ui::slider(cx, ui, &key, &text(&node["label"]), &mut value, tint, node["rainbow"] == true);
+            if (value - before).abs() > 1e-9 {
+                d.st.insert(key, value.into());
+            }
+        }
+        "swatches" => {
+            let key = text(&node["bind"]);
+            let options: Vec<(String, Vec<egui::Color32>)> = list(&node["options"]).iter().map(|o| (text(&o["name"]), list(&o["colors"]).iter().map(|c| color(c, cx.theme.accent)).collect())).collect();
+            let chosen = d.st.get(&key).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            if let Some(i) = ui::swatches(cx, ui, &key, &options, chosen, tint) {
+                d.st.insert(key, i.into());
+            }
+        }
         "tick" => {
             if ui::tick(cx, ui, node["value"] == true, tint).clicked() {
                 d.fire(node);
@@ -414,7 +431,7 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
             let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
             badge(ui, Rect::from_min_size(head.min + vec2(0.0, 2.0), vec2(38.0, 38.0)), &text(&node["icon"]), tint, 19.0);
             paint_text(ui.painter(), head.min + vec2(50.0, 2.0), Align2::LEFT_TOP, &text(&node["title"]), font(15.0), alpha(cx.theme.text, o), 1);
-            ui.painter().text(head.min + vec2(50.0, 24.0), Align2::LEFT_TOP, text(&node["sub"]), font(11.5), alpha(cx.theme.soft, o * 0.66));
+            ui.painter().text(head.min + vec2(50.0, 24.0), Align2::LEFT_TOP, text(&node["sub"]), font(11.5), alpha(cx.theme.soft, o));
             let mark = &node["chip"];
             if mark.is_object() {
                 let spot = Rect::from_min_max(pos2(head.right() - 78.0, head.top() + 8.0), head.right_bottom());
@@ -486,7 +503,7 @@ fn row(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
             edge = rect.right() - 132.0;
         }
         if !right.is_empty() {
-            let drawn = ui.painter().text(pos2(edge, y), Align2::RIGHT_CENTER, &right, font(11.5), alpha(if solid { paint } else { color(&node["right_color"], cx.theme.soft) }, o * 0.74));
+            let drawn = ui.painter().text(pos2(edge, y), Align2::RIGHT_CENTER, &right, font(11.5), alpha(if solid { paint } else { color(&node["right_color"], cx.theme.soft) }, o));
             edge = drawn.left() - 10.0;
         }
         if wide && !far.is_empty() {
@@ -510,7 +527,7 @@ fn row(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
             paint_text(&clipped, pos2(rect.left() + left, y), Align2::LEFT_CENTER, &text(&node["title"]), font(size), alpha(paint, o), weight);
         } else {
             paint_text(&clipped, pos2(rect.left() + left, rect.top() + height * 0.14), Align2::LEFT_TOP, &text(&node["title"]), font(size), alpha(paint, o), weight);
-            clipped.text(pos2(rect.left() + left, rect.top() + height * 0.56), Align2::LEFT_TOP, sub, font(size - 2.0), if solid { alpha(paint, o * 0.85) } else { alpha(cx.theme.soft, o * 0.66) });
+            clipped.text(pos2(rect.left() + left, rect.top() + height * 0.56), Align2::LEFT_TOP, sub, font(size - 2.0), if solid { alpha(paint, o * 0.85) } else { alpha(cx.theme.soft, o) });
         }
     });
     if response.clicked() {
@@ -551,7 +568,7 @@ fn grid(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
                 let titled = ui.painter().with_clip_rect(Rect::from_min_size(title_at, vec2(r.width() - 30.0, 38.0)).intersect(ui.clip_rect()));
                 titled.galley(title_at, galley.clone(), cx.theme.text);
                 titled.galley(title_at + vec2(0.45, 0.0), galley, cx.theme.text);
-                inner.text(pos2(r.left() + 16.0, r.bottom() - 14.0), Align2::LEFT_BOTTOM, text(&t["sub"]), font(11.5), alpha(cx.theme.soft, o * 0.66));
+                inner.text(pos2(r.left() + 16.0, r.bottom() - 14.0), Align2::LEFT_BOTTOM, text(&t["sub"]), font(11.5), alpha(cx.theme.soft, o));
                 if response.clicked() {
                     d.fire(t);
                 }
@@ -576,14 +593,14 @@ fn plot(cx: &mut Cx, ui: &mut Ui, id: Id, node: &Value) {
     for i in 0..=4 {
         let y = plot.bottom() - plot.height() * 0.94 * i as f32 / 4.0;
         ui.painter().line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], Stroke::new(1.0, alpha(cx.theme.text, 0.07 * o)));
-        ui.painter().text(pos2(plot.right() + 8.0, y), Align2::LEFT_CENTER, format!("{:.0}", top * i as f64 / 4.0), font(11.0), alpha(cx.theme.soft, o * 0.66));
+        ui.painter().text(pos2(plot.right() + 8.0, y), Align2::LEFT_CENTER, format!("{:.0}", top * i as f64 / 4.0), font(11.0), alpha(cx.theme.soft, o));
     }
     // The script says how much of the line is drawn yet.
     let reveal = num(&node["reveal"], 1.0).clamp(0.0, 1.0);
     let clip = Rect::from_min_max(plot.min - vec2(4.0, 8.0), pos2(plot.left() + plot.width() * reveal + 4.0, plot.bottom() + 2.0));
     let knots = curve(&ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())), plot, &values, tint, 3.0, o);
     for i in (0..values.len()).step_by((values.len() / 6).max(1)) {
-        ui.painter().text(pos2(knots[i].x, plot.bottom() + 8.0), Align2::CENTER_TOP, labels.get(i).map(text).unwrap_or_default(), font(11.0), alpha(cx.theme.soft, o * 0.66));
+        ui.painter().text(pos2(knots[i].x, plot.bottom() + 8.0), Align2::CENTER_TOP, labels.get(i).map(text).unwrap_or_default(), font(11.0), alpha(cx.theme.soft, o));
     }
     let response = ui.interact(plot, id, Sense::hover());
     if let Some(p) = response.hover_pos() {
