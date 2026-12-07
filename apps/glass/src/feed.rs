@@ -1,0 +1,104 @@
+//! What each screen function in glass.rn gets to work with: the app's data as plain values.
+
+use crate::app::Dash;
+use crate::model::settings::repo_public;
+use crate::model::today;
+use crate::model::{CARD_TYPES, applications::STAGES};
+use serde_json::{Value, json};
+
+fn folder(path: &str) -> String {
+    std::path::Path::new(path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// The data for one screen. `since` is seconds on this screen, `detail` how far a side panel is open.
+pub fn build(section: &str, dash: &mut Dash, since: f32, detail: f32) -> Value {
+    let now = today();
+    let mut data = match section {
+        "applications" => {
+            let query = dash.text("apps.query");
+            let mut rows: Vec<_> = dash.store.applications.rows.iter().collect();
+            rows.sort_by(|a, b| b.number.cmp(&a.number));
+            let rows: Vec<Value> = rows
+                .iter()
+                .map(|r| json!({"number": r.number, "company": r.company, "role": r.role, "location": r.location, "stage": r.stage, "applied": r.applied, "due": r.due, "late": r.is_overdue(&now), "active": r.is_active(), "hit": r.matches(&query)}))
+                .collect();
+            let editing = dash.apps.draft.as_ref().map(|d| d.number as i64).unwrap_or(-1);
+            let history: Vec<Value> = if editing >= 0 { dash.store.application_history(editing as u32, 12).iter().map(|h| json!({"field": h.field, "old": h.old, "new": h.new, "at": h.at, "source": h.source})).collect() } else { vec![] };
+            json!({"rows": rows, "total": rows.len(), "active": dash.store.active().len(), "editing": editing, "detail": detail as f64, "stages": STAGES, "history": history})
+        }
+        "cards" => {
+            let query = dash.text("cards.query");
+            let cards: Vec<Value> = dash.store.cards.iter().map(|c| json!({"id": c.id, "title": c.title, "kind": c.r#type, "private": c.private, "sub": c.subtitle(), "hit": c.matches(&query)})).collect();
+            let age = ((dash.now - dash.cards.opened) as f32).clamp(0.0, 1.0);
+            json!({"cards": cards, "kinds": CARD_TYPES, "open": dash.cards.draft.is_some(), "draft_id": dash.cards.draft.as_ref().map(|c| c.id.clone()).unwrap_or_default(), "dialog_age": age as f64})
+        }
+        "compose" => {
+            if dash.text("compose.target").is_empty() {
+                let first = dash.store.settings.targets.first().map(|t| t.id.clone()).unwrap_or_default();
+                dash.ui.insert("compose.target".into(), first.into());
+            }
+            let targets: Vec<Value> = dash.store.settings.targets.iter().map(|t| json!({"id": t.id, "name": t.name, "repo": t.repo, "path": t.path})).collect();
+            let engine = crate::ai::PROVIDERS.iter().find(|p| p.0 == dash.store.settings.provider).map(|p| p.1).unwrap_or("AI");
+            json!({"targets": targets, "engine": engine, "busy": dash.compose.busy, "elapsed": if dash.compose.busy { (dash.now - dash.compose.started) as i64 } else { 0 }})
+        }
+        "site" => {
+            if dash.site.doc.is_none() && dash.site.error.is_none() {
+                match crate::site::SiteDoc::load(&dash.store.settings) {
+                    Ok(doc) => dash.site.doc = Some(doc),
+                    Err(e) => dash.site.error = Some(e),
+                }
+            }
+            let content = dash.site.doc.as_ref().map(|d| d.json.clone()).unwrap_or(Value::Null);
+            let keys: Vec<String> = content.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+            if !keys.contains(&dash.text("site.section")) {
+                dash.ui.insert("site.section".into(), keys.first().cloned().unwrap_or_default().into());
+            }
+            json!({"loaded": dash.site.doc.is_some(), "content": content, "keys": keys, "error": dash.site.error.clone().unwrap_or_default(), "report": dash.site.report, "building": dash.site.building})
+        }
+        "publish" => {
+            let repos: Vec<Value> = dash
+                .repos
+                .iter()
+                .map(|r| {
+                    let changed: Vec<Value> = r.changed.iter().map(|f| json!({"path": f.path, "code": f.code.trim()})).collect();
+                    json!({"kind": r.kind, "name": folder(&r.path), "exists": r.exists, "branch": r.branch, "ahead": r.ahead, "behind": r.behind, "public": repo_public(&r.kind), "changed": changed})
+                })
+                .collect();
+            json!({"repos": repos, "ready": !dash.repos.is_empty(), "confirm": dash.publish.confirm.clone().unwrap_or_default(), "pushing": dash.publish.pushing.clone().unwrap_or_default(), "regenerating": dash.publish.regenerating})
+        }
+        "settings" => {
+            let engines: Vec<Value> = crate::ai::PROVIDERS.iter().map(|p| json!({"id": p.0, "name": p.1})).collect();
+            json!({"engines": engines, "engine": dash.store.settings.provider, "dark": dash.dark, "prefs_file": crate::app::prefs_file().to_string_lossy()})
+        }
+        "analytics" => {
+            let days: Vec<Value> = dash.report.days.iter().map(|d| json!({"date": d.date, "short": d.date.get(5..).unwrap_or(""), "visits": d.visits, "page_views": d.page_views, "requests": d.requests})).collect();
+            json!({"days": days})
+        }
+        _ => {
+            let time = chrono::Local::now();
+            let rows = &dash.store.applications.rows;
+            let pipeline: Vec<Value> = STAGES.iter().map(|stage| json!({"stage": stage, "count": rows.iter().filter(|r| r.stage == *stage).count()})).collect();
+            let mut due: Vec<_> = rows.iter().filter(|r| r.is_active() && (!r.due.is_empty() || !r.next_step.is_empty())).collect();
+            due.sort_by_key(|r| if r.due.is_empty() { "9".to_string() } else { r.due.clone() });
+            let next: Vec<Value> = due.iter().map(|r| json!({"company": r.company, "role": r.role, "next_step": r.next_step, "due": r.due, "stage": r.stage, "late": r.is_overdue(&now)})).collect();
+            let repos: Vec<Value> = dash.repos.iter().map(|r| json!({"name": folder(&r.path), "branch": r.branch, "changed": r.changed.len()})).collect();
+            json!({
+                "name": "Slava",
+                "hour": chrono::Timelike::hour(&time),
+                "date": time.format("%A, %B %-d, %Y").to_string(),
+                "counts": {"active": dash.store.active().len(), "talks": dash.talks(), "offers": dash.offers(), "reply_rate": dash.reply_rate(), "cards": dash.store.cards.len()},
+                "pipeline": pipeline,
+                "total": rows.len(),
+                "next": next,
+                "visits": dash.report.total(7, |d| d.visits),
+                "traffic": dash.report.last(30).iter().map(|d| d.requests).collect::<Vec<_>>(),
+                "repos": repos,
+                "repos_ready": !dash.repos.is_empty(),
+            })
+        }
+    };
+    // Past two seconds every arrival is over, so the answer can be reused until the data changes.
+    data["since"] = json!(((since.min(2.0) * 100.0).round() / 100.0) as f64);
+    data["ui"] = Value::Object(dash.ui.clone());
+    data
+}

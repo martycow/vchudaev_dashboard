@@ -1,0 +1,1364 @@
+// vchudaev Dashboard, Glass edition: the look, the layout and the motion (Rune script).
+// The app reloads this file as soon as you save it, so you can tune the interface while it runs.
+// Colours are [red, green, blue] from 0.0 to 1.0. Rectangles are [x, y, width, height] in points.
+// From the app: sin, cos, exp, sqrt, floor, pi(), lerp(a, b, t), clamp(x, lo, hi),
+// mix(colour, colour, t), hsl(hue, saturation, lightness), capital(text).
+//
+// What lives here: the navigation, the theme, every panel's place, all motion, every screen
+// (each one is built from app data as a tree of panels and controls) and the living scene.
+
+// ---- Navigation -----------------------------------------------------------------------------
+
+// The sidebar, top to bottom: [id, title, icon, colour].
+// Command+1…7 pick the first seven, Command+comma opens Settings.
+pub fn nav() {
+    [
+        ["overview", "Overview", "sparkles", [1.00, 0.33, 0.58]],
+        ["applications", "Applications", "plane", [0.20, 0.52, 1.00]],
+        ["cards", "Fact Cards", "stack", [0.69, 0.36, 0.96]],
+        ["compose", "Compose", "wand", [1.00, 0.60, 0.14]],
+        ["site", "Site", "globe", [0.16, 0.74, 0.76]],
+        ["publish", "Publish", "arrow-up", [0.24, 0.80, 0.42]],
+        ["analytics", "Analytics", "chart", [0.42, 0.40, 0.98]],
+        // "foot" pins an item to the bottom of the sidebar.
+        ["settings", "Settings", "gear", [0.45, 0.50, 0.62], "foot"],
+    ]
+}
+
+fn accent_of(section) {
+    for item in nav() {
+        if item[0] == section {
+            return item[3];
+        }
+    }
+    [1.0, 0.33, 0.58]
+}
+
+// ---- Theme ----------------------------------------------------------------------------------
+
+// The colour sets you can pick in Settings. `clouds` are the four colour clouds behind the
+// glass, each as [hue, saturation, lightness] from 0.0 to 1.0. Add your own set here and it
+// shows up in Settings at once. "Custom" must stay last: its hues come from the sliders.
+pub fn palettes() {
+    [
+        #{ name: "Aurora", clouds: [[0.62, 0.92, 0.58], [0.87, 0.92, 0.58], [0.12, 0.92, 0.58], [0.37, 0.92, 0.58]] },
+        #{ name: "Sunset", clouds: [[0.98, 0.95, 0.60], [0.06, 0.95, 0.58], [0.12, 0.95, 0.60], [0.88, 0.85, 0.60]] },
+        #{ name: "Ocean", clouds: [[0.60, 0.90, 0.55], [0.53, 0.88, 0.52], [0.66, 0.85, 0.60], [0.47, 0.80, 0.50]] },
+        #{ name: "Forest", clouds: [[0.36, 0.70, 0.46], [0.27, 0.72, 0.50], [0.45, 0.65, 0.44], [0.17, 0.75, 0.52]] },
+        #{ name: "Candy", clouds: [[0.92, 0.95, 0.70], [0.78, 0.90, 0.70], [0.54, 0.90, 0.66], [0.13, 0.95, 0.66]] },
+        #{ name: "Graphite", clouds: [[0.62, 0.14, 0.52], [0.58, 0.10, 0.42], [0.66, 0.16, 0.60], [0.60, 0.08, 0.48]] },
+        #{ name: "Custom", clouds: [[0.62, 0.92, 0.58], [0.87, 0.92, 0.58], [0.12, 0.92, 0.58], [0.37, 0.92, 0.58]] },
+    ]
+}
+
+// The clouds in use: the chosen set, or your own four hues. `prefs` is what Settings holds:
+// palette (a number), hue.0 … hue.3, vivid, density, blur, motion, bubbles, crisp, window, appearance,
+// font (a number), text_size, text_weight.
+fn clouds_of(prefs) {
+    let all = palettes();
+    let chosen = held(prefs, "palette", 0);
+    if chosen < 0 || chosen >= all.len() {
+        return all[0].clouds;
+    }
+    let clouds = all[chosen].clouds;
+    if chosen != all.len() - 1 {
+        return clouds;
+    }
+    let vivid = held(prefs, "vivid", 0.85);
+    let out = [];
+    for i in 0..4 {
+        out.push([held(prefs, `hue.${i}`, clouds[i][0]), 0.25 + 0.72 * vivid, 0.58]);
+    }
+    out
+}
+
+// The typefaces you can pick in Settings: [name, the file for text, the file for the mark
+// and the big numbers]. The files are the Mac's own, in /System/Library/Fonts.
+pub fn typefaces() {
+    [
+        ["SF Pro", "SFNS.ttf", "SFNSRounded.ttf"],
+        ["Rounded", "SFNSRounded.ttf", "SFNSRounded.ttf"],
+        ["Compact", "SFCompact.ttf", "SFCompactRounded.ttf"],
+        ["New York", "NewYork.ttf", "NewYork.ttf"],
+        ["Mono", "SFNSMono.ttf", "SFNSMono.ttf"],
+    ]
+}
+
+// The text of the whole window. `scale` multiplies every size, `weight` is added to the
+// weight of every cut (regular is 400, semibold 590, bold 700), `crisp` snaps letters to pixels.
+pub fn typeface(prefs) {
+    let all = typefaces();
+    let chosen = held(prefs, "font", 0);
+    let face = if chosen >= 0 && chosen < all.len() { all[chosen] } else { all[0] };
+    #{
+        file: face[1],
+        round: face[2],
+        scale: lerp(0.88, 1.18, held(prefs, "text_size", 0.4)),
+        weight: floor(lerp(-100.0, 150.0, held(prefs, "text_weight", 0.4)) / 10.0 + 0.5) * 10.0,
+        crisp: held(prefs, "crisp", false),
+    }
+}
+
+// How the glass and the colour field behind it look on one screen.
+pub fn theme(section, dark, prefs) {
+    let accent = accent_of(section);
+    #{
+        accent: accent,
+        // The four colour clouds behind the glass.
+        palette: clouds_of(prefs).iter().map(|c| hsl(c[0], c[1], c[2])).collect::<Vec>(),
+        // Frost: how far the glass spreads what is behind it.
+        blur: lerp(6.0, 42.0, held(prefs, "blur", 0.45)),
+        // Lens: how far the edge of a panel bends the background.
+        refraction: 34.0,
+        // Edge light, 0.0 (flat) to about 1.5 (wet).
+        rim: if dark { 1.0 } else { 0.8 },
+        // Life in the background: bands and drifting lights.
+        energy: held(prefs, "motion", 0.6) / 0.6,
+        // Body: how much of a pane is milky glass and how much is the colour behind it.
+        // More body makes text easier to read.
+        density: lerp(0.18, 0.82, held(prefs, "density", if dark { 0.52 } else { 0.48 })),
+        // How solid the window is: 1.0 hides the desktop, less lets it show through, blurred
+        // by macOS. Glass panes always stay more solid than the open background.
+        window: lerp(0.40, 1.0, held(prefs, "window", 1.0)),
+        panel_radius: 30.0,
+        bubble_radius: 24.0,
+        // How strongly a coloured bubble takes its colour.
+        bubble_tint: 0.20,
+        // Selected pills and thumbs.
+        pill_tint: 0.78,
+    }
+}
+
+// ---- Layout ---------------------------------------------------------------------------------
+
+fn row(out, name, x, y, w, h, n, gap) {
+    let each = (w - gap * ((n - 1) as f64)) / (n as f64);
+    for i in 0..n {
+        out[`${name}.${i}`] = [x + (each + gap) * (i as f64), y, each, h];
+    }
+}
+
+// Where every panel of a screen sits. `detail` runs from 0.0 to 1.0 while a side panel opens.
+pub fn layout(section, w, h, detail) {
+    let m = 18.0;
+    let gap = 16.0;
+    let side = 214.0;
+    let out = #{};
+    // The window's close, minimise and zoom buttons sit in the top left corner, on the bare
+    // background. The sidebar starts below them.
+    let lights = 38.0;
+    out["sidebar"] = [m, lights, side, h - lights - m];
+    let x = m + side + gap;
+    let cw = w - x - m;
+    out["header"] = [x + 6.0, m + 6.0, cw - 12.0, 64.0];
+    let y = m + 84.0;
+    let ch = h - y - m;
+
+    match section {
+        "overview" => {
+            row(out, "stat", x, y, cw, 150.0, 5, gap);
+            let y2 = y + 150.0 + gap;
+            let h2 = h - y2 - m;
+            let right = clamp(cw * 0.36, 320.0, 420.0);
+            let left = cw - right - gap;
+            let top = clamp(h2 * 0.46, 190.0, 300.0);
+            out["pipeline"] = [x, y2, left, top];
+            out["next"] = [x, y2 + top + gap, left, h2 - top - gap];
+            out["traffic"] = [x + left + gap, y2, right, top];
+            out["repos"] = [x + left + gap, y2 + top + gap, right, h2 - top - gap];
+        }
+        "applications" => {
+            let editor = 370.0;
+            let taken = (editor + gap) * detail;
+            out["list"] = [x, y, cw - taken, ch];
+            out["editor"] = [x + cw - taken + gap, y, editor, ch];
+        }
+        "cards" => {
+            out["kinds"] = [x, y, cw, 40.0];
+            out["grid"] = [x, y + 40.0 + gap, cw, ch - 40.0 - gap];
+        }
+        "compose" => {
+            out["targets"] = [x, y, 300.0, ch];
+            out["work"] = [x + 300.0 + gap, y, cw - 300.0 - gap, ch];
+        }
+        "site" => {
+            out["sections"] = [x, y, 200.0, ch];
+            out["values"] = [x + 200.0 + gap, y, cw - 200.0 - gap, ch];
+        }
+        "publish" => {
+            let half = (cw - gap) / 2.0;
+            let top = clamp(ch * 0.30, 150.0, 190.0);
+            out["repo.0"] = [x, y, half, top];
+            out["repo.1"] = [x + half + gap, y, half, top];
+            out["repo.2"] = [x, y + top + gap, half, ch - top - gap];
+            out["repo.3"] = [x + half + gap, y + top + gap, half, ch - top - gap];
+        }
+        "settings" => {
+            // Two rows of two: the app and the text on top, colours and glass below.
+            let half = (cw - gap) / 2.0;
+            let top = clamp(ch * 0.44, 290.0, 330.0);
+            out["app"] = [x, y, half, top];
+            out["text"] = [x + half + gap, y, half, top];
+            out["colours"] = [x, y + top + gap, half, ch - top - gap];
+            out["glass"] = [x + half + gap, y + top + gap, half, ch - top - gap];
+        }
+        "analytics" => {
+            row(out, "stat", x, y, cw, 150.0, 4, gap);
+            out["chart"] = [x, y + 150.0 + gap, cw, ch - 150.0 - gap];
+        }
+        _ => {}
+    }
+    // A dialog in the middle of the window.
+    let dw = clamp(w - 240.0, 520.0, 720.0);
+    let dh = clamp(h - 120.0, 420.0, 660.0);
+    out["dialog"] = [(w - dw) / 2.0, (h - dh) / 2.0, dw, dh];
+    out
+}
+
+// The size a card tile wants: [minimum width, height, gap].
+pub fn card_tile() {
+    [236.0, 136.0, 14.0]
+}
+
+// ---- Motion ---------------------------------------------------------------------------------
+
+// A spring that overshoots a little and settles. t runs from 0.0 to 1.0.
+pub fn spring(t) {
+    let t = clamp(t, 0.0, 1.0);
+    1.0 - exp(-7.0 * t) * cos(11.0 * t) * (1.0 - t)
+}
+
+// How panel number `index` arrives after you switch screens; t is seconds since the switch.
+// Returns [offset down, opacity, scale].
+pub fn enter(index, t) {
+    let local = clamp((t - 0.035 * (index as f64)) / 0.55, 0.0, 1.0);
+    let s = spring(local);
+    [(1.0 - s) * 26.0, clamp(local * 3.0, 0.0, 1.0), 0.96 + 0.04 * s]
+}
+
+// A bubble under the pointer: amount runs 0.0 to 1.0. Returns [growth in points, glow].
+pub fn hover(amount) {
+    [3.0 * spring(amount), 0.4 + 0.6 * amount]
+}
+
+// A bubble being pressed: how many points it shrinks.
+pub fn press(amount) {
+    4.0 * amount
+}
+
+// A sliding selection (sidebar pill, switch thumb): progress 0.0 to 1.0 becomes position 0.0 to 1.0.
+pub fn slide(t) {
+    spring(t)
+}
+
+// A toast: age in seconds and its lifetime. Returns [offset down, opacity].
+pub fn toast(age, life) {
+    let a = clamp(age / 0.4, 0.0, 1.0);
+    let b = clamp((life - age) / 0.3, 0.0, 1.0);
+    [(1.0 - spring(a)) * 40.0, a.min(b)]
+}
+
+// ---- Content --------------------------------------------------------------------------------
+
+pub fn greeting(hour, name) {
+    if hour >= 5 && hour < 12 {
+        `Good morning, ${name}`
+    } else if hour >= 12 && hour < 18 {
+        `Good afternoon, ${name}`
+    } else if hour >= 18 && hour < 23 {
+        `Good evening, ${name}`
+    } else {
+        `Still up, ${name}?`
+    }
+}
+
+// The bubbles at the top of Overview: [label, value, icon, colour].
+pub fn stats(active, talks, offers, reply_rate, cards) {
+    [
+        ["Active", `${active}`, "plane", [0.20, 0.52, 1.00]],
+        ["In talks", `${talks}`, "people", [0.69, 0.36, 0.96]],
+        ["Offers", `${offers}`, "sparkles", [0.24, 0.80, 0.42]],
+        ["Reply rate", `${reply_rate}%`, "reply", [1.00, 0.60, 0.14]],
+        ["Fact cards", `${cards}`, "stack", [1.00, 0.33, 0.58]],
+    ]
+}
+
+// The colour and icon of an application stage.
+pub fn stage(name) {
+    match name {
+        "applied" => ["plane", [0.25, 0.56, 1.00]],
+        "assessment" => ["list", [0.45, 0.42, 0.98]],
+        "interview" => ["people", [0.72, 0.40, 0.98]],
+        "offer" => ["sparkles", [0.24, 0.82, 0.44]],
+        "rejected" => ["cross", [1.00, 0.36, 0.34]],
+        "no reply" => ["moon", [0.62, 0.64, 0.70]],
+        "withdrawn" => ["back", [1.00, 0.62, 0.20]],
+        _ => ["hand", [0.72, 0.56, 0.42]],
+    }
+}
+
+// The label, icon and colour of a fact card type.
+pub fn card_kind(kind) {
+    match kind {
+        "identity" => ["Identity", "person", [0.25, 0.56, 1.00]],
+        "story" => ["Story", "book", [1.00, 0.62, 0.20]],
+        "experience" => ["Experience", "case", [0.42, 0.40, 0.98]],
+        "project" => ["Projects", "pad", [0.72, 0.40, 0.98]],
+        "skill" => ["Skills", "hammer", [0.16, 0.74, 0.76]],
+        "metric" => ["Metrics", "chart", [0.24, 0.82, 0.44]],
+        "uses" => ["Uses", "laptop", [0.25, 0.78, 0.95]],
+        "archive" => ["Archive", "box", [0.72, 0.56, 0.42]],
+        "education" => ["Education", "cap", [1.00, 0.40, 0.66]],
+        "preference" => ["Preferences", "sliders", [0.30, 0.86, 0.72]],
+        _ => ["Notes", "note", [0.98, 0.80, 0.22]],
+    }
+}
+
+// ---- Colours --------------------------------------------------------------------------------
+
+mod tone {
+    pub fn blue() { [0.25, 0.56, 1.00] }
+    pub fn orange() { [1.00, 0.60, 0.14] }
+    pub fn teal() { [0.16, 0.74, 0.76] }
+    pub fn green() { [0.27, 0.86, 0.47] }
+    pub fn amber() { [1.00, 0.67, 0.20] }
+    pub fn red() { [1.00, 0.35, 0.31] }
+    pub fn grey() { [0.62, 0.64, 0.70] }
+    pub fn white() { [1.0, 1.0, 1.0] }
+}
+
+// ---- Building blocks of a screen ------------------------------------------------------------
+//
+// A screen function gets the app's data and returns
+//   #{ title, subtitle, tools: [...], nodes: [...], dialog: #{...} or () }
+// `nodes` are placed things (they carry a rect): "stat", "panel", "plain".
+// Inside a panel go items: title, heading, text, space, empty, bar, row, chart, plot, scroll,
+// hscroll, hbox, columns, indent, button, segments, search, field, editor, well, toggle, tick,
+// chip, stage, pill, tag, head, grid, slider (0.0 to 1.0), swatches (colour sets to pick).
+// A control with `bind: "some.key"` keeps its value in data.ui["some.key"].
+// A control with `on: [...]` asks the app for an action when it is clicked:
+//   ["go", section]  ["set", key, value]  ["unset", key]  ["toast", text]  ["reload"]  ["do", [actions]]
+//   ["apps.new"] ["apps.open", number] ["apps.close"] ["apps.save"]
+//   ["cards.open", id] ["cards.close"] ["cards.save"] ["cards.delete"]
+//   ["compose.pick", id] ["compose.run"] ["compose.save"]
+//   ["site.set", path, "text" | "number" | "list"] ["site.set_bool", path, value] ["site.check"] ["site.build"]
+//   ["publish.refresh"] ["publish.regen"] ["publish.ask", repo] ["publish.cancel"] ["publish.push", repo]
+//   ["prefs.reset"] ["script.open"] ["settings.engine", id]
+
+// A value the controls hold, or `otherwise` when nobody touched the control yet.
+fn held(ui, key, otherwise) {
+    match ui.get(key) {
+        Some(value) => value,
+        None => otherwise,
+    }
+}
+
+fn text(s) {
+    #{ kind: "text", text: s }
+}
+
+fn soft(s) {
+    #{ kind: "text", text: s, tone: "soft" }
+}
+
+fn caption(s) {
+    #{ kind: "text", text: s, tone: "soft", size: 11.5 }
+}
+
+fn space(size) {
+    #{ kind: "space", size: size }
+}
+
+fn field(label, key) {
+    #{ kind: "field", label: label, bind: key }
+}
+
+fn button(icon, word, on) {
+    #{ kind: "button", icon: icon, text: word, on: on }
+}
+
+// A coloured, prominent button.
+fn primary(icon, word, color, on) {
+    #{ kind: "button", icon: icon, text: word, color: color, on: on }
+}
+
+fn ease_out(t) {
+    let t = 1.0 - clamp(t, 0.0, 1.0);
+    1.0 - t * t * t
+}
+
+// What can sit inside an Overview panel.
+enum Item {
+    // A labelled bar; share runs 0.0 to 1.0.
+    Bar { label, icon, color, count, share },
+    // A line you can click. mark is "ring" or "dot"; stage adds a stage chip ("" for none).
+    Row { title, sub, right, stage, mark, color },
+    // A smooth line chart.
+    Chart { values, color },
+    // A quiet line of text.
+    Text(words),
+}
+
+impl Item {
+    // Turns the item into a node. `go` is the section a click opens ("" for none).
+    fn build(self, go) {
+        let on = if go == "" { () } else { ["go", go] };
+        match self {
+            Item::Bar { label, icon, color, count, share } => #{ kind: "bar", label: label, icon: icon, color: color, count: count, share: share },
+            Item::Row { title, sub, right, stage, mark, color } => #{
+                kind: "row",
+                h: if stage == "" { 42.0 } else { 46.0 },
+                lead: #{ kind: mark, color: color },
+                title: title,
+                bold: mark == "ring",
+                sub: sub,
+                right: right,
+                stage: stage,
+                on: on,
+            },
+            Item::Chart { values, color } => #{ kind: "chart", values: values, color: color, on: on },
+            Item::Text(words) => soft(words),
+        }
+    }
+}
+
+// A glass sheet with a title. `slot` names its place in layout().
+struct Panel { slot, title, icon, color, note, go, items }
+
+impl Panel {
+    fn new(slot, title, icon, color) {
+        Panel { slot: slot, title: title, icon: icon, color: color, note: "", go: "", items: [] }
+    }
+
+    // Small text at the right of the title.
+    fn with_note(self, note) {
+        self.note = note;
+        self
+    }
+
+    // The section that a click on a row or a chart opens.
+    fn opens(self, section) {
+        self.go = section;
+        self
+    }
+
+    fn add(self, item) {
+        self.items.push(item);
+        self
+    }
+
+    // Takes anything you can loop over: a list, an iterator, a generator.
+    fn extend(self, items) {
+        for item in items {
+            self.items.push(item);
+        }
+        self
+    }
+
+    fn build(self, slots) {
+        let head = #{ kind: "title", icon: self.icon, text: self.title, color: self.color, note: self.note };
+        let body = [];
+        let chart = false;
+        for item in self.items {
+            if let Item::Chart { values, color } = item {
+                chart = true;
+            }
+            body.push(item.build(self.go));
+        }
+        // A chart takes the rest of the panel; lists scroll.
+        let items = if chart { [head, body] } else { [head, #{ kind: "scroll", items: body }] };
+        #{ kind: "panel", rect: slots[self.slot], items: items }
+    }
+}
+
+// ---- Overview -------------------------------------------------------------------------------
+
+// `data`: name, hour, date, since (seconds on this screen),
+//   counts: active, talks, offers, reply_rate, cards
+//   pipeline: [stage, count]..., total
+//   next: [company, role, next_step, due, stage, late]...
+//   visits, traffic: [requests per day]
+//   repos: [name, branch, changed]..., repos_ready
+pub fn overview(data, w, h) {
+    let slots = layout("overview", w, h, 0.0);
+    let c = data.counts;
+    let nodes = [];
+
+    // The coloured bubbles on top.
+    let i = 0;
+    for s in stats(c.active, c.talks, c.offers, c.reply_rate, c.cards) {
+        nodes.push(#{
+            kind: "stat",
+            rect: slots[`stat.${i}`],
+            label: s[0],
+            value: s[1],
+            icon: s[2],
+            color: s[3],
+            on: ["go", if s[2] == "stack" { "cards" } else { "applications" }],
+        });
+        i += 1;
+    }
+
+    // The pipeline: one bar per stage that has applications. The bars grow in.
+    let grow = ease_out(data.since / 0.7);
+    let total = if data.total > 0 { data.total as f64 } else { 1.0 };
+    let bars = data.pipeline.iter().filter(|s| s.count > 0).map(|s| {
+        let look = stage(s.stage);
+        Item::Bar { label: capital(s.stage), icon: look[0], color: look[1], count: s.count, share: (s.count as f64) / total * grow }
+    });
+    let pipeline = Panel::new("pipeline", "Pipeline", "chart", tone::blue()).extend(bars);
+    if data.total == 0 {
+        pipeline.add(Item::Text("No applications yet."));
+    }
+    nodes.push(pipeline.build(slots));
+
+    // What is due next.
+    let next = Panel::new("next", "Next steps", "calendar", tone::orange()).opens("applications");
+    if data.next.is_empty() {
+        next.add(Item::Text("Nothing is due. Enjoy the calm."));
+    }
+    next.extend(data.next.iter().map(|r| Item::Row {
+        title: r.company,
+        sub: if r.next_step == "" { r.role } else { r.next_step },
+        right: r.due,
+        stage: r.stage,
+        mark: "ring",
+        color: if r.late { tone::red() } else { tone::grey() },
+    }));
+    nodes.push(next.build(slots));
+
+    // The site's traffic.
+    let traffic = Panel::new("traffic", "vchudaev.dev", "globe", tone::teal()).with_note(`${data.visits} visits in 7 days`).opens("analytics");
+    if data.traffic.len() < 2 {
+        traffic.add(Item::Text("No traffic data yet."));
+    } else {
+        traffic.add(Item::Chart { values: data.traffic, color: tone::teal() });
+    }
+    nodes.push(traffic.build(slots));
+
+    // The four repositories.
+    let repos = Panel::new("repos", "Repositories", "box", tone::green()).opens("publish");
+    if !data.repos_ready {
+        repos.add(Item::Text("Reading git…"));
+    }
+    repos.extend(data.repos.iter().map(|r| Item::Row {
+        title: r.name,
+        sub: r.branch,
+        right: if r.changed == 0 { "clean" } else { `${r.changed} changed` },
+        stage: "",
+        mark: "dot",
+        color: if r.changed == 0 { tone::green() } else { tone::amber() },
+    }));
+    nodes.push(repos.build(slots));
+
+    #{
+        title: greeting(data.hour, data.name),
+        subtitle: data.date,
+        tools: [button("reload", "Reload", ["reload"])],
+        nodes: nodes,
+    }
+}
+
+// ---- Applications ---------------------------------------------------------------------------
+
+// `data`: rows: [number, company, role, location, stage, applied, due, late, active, hit]...
+//   (newest first; `hit` says the row matches the search), total, active, editing (a number, or -1),
+//   detail (0.0 to 1.0 while the editor opens), stages, history: [field, old, new, at, source]...
+pub fn screen_applications(data, w, h) {
+    let slots = layout("applications", w, h, data.detail);
+    let ui = data.ui;
+    let blue = accent_of("applications");
+
+    // The switch in the header picks which rows stay.
+    let keep = match held(ui, "apps.filter", 0) {
+        0 => |r| r.active,
+        2 => |r| !r.active,
+        _ => |r| true,
+    };
+    let rows = data.rows.iter().filter(keep).filter(|r| r.hit).map(|r| #{
+        kind: "row",
+        key: `app-${r.number}`,
+        h: 52.0,
+        selected: if r.number == data.editing { blue } else { () },
+        selected_alpha: 0.38,
+        lead: #{ kind: "disc", color: stage(r.stage)[1], text: `${r.number}` },
+        title: r.company,
+        size: 14.0,
+        bold: true,
+        sub: if r.role == "" { r.location } else { r.role },
+        stage: r.stage,
+        far: r.applied,
+        extra: if r.due == "" { () } else { #{ icon: "calendar", text: r.due, color: if r.late { tone::red() } else { () } } },
+        on: ["apps.open", r.number],
+    }).collect::<Vec>();
+
+    let list = if rows.is_empty() {
+        [#{ kind: "empty", title: "Nothing here", text: "Change the filter or add an application." }]
+    } else {
+        [#{ kind: "scroll", items: rows }]
+    };
+    let nodes = [#{ kind: "panel", key: "list", rect: slots["list"], pad: 8.0, items: list }];
+
+    if data.detail > 0.01 && data.editing >= 0 {
+        nodes.push(application_editor(data, slots["editor"], blue));
+    }
+
+    #{
+        title: "Applications",
+        subtitle: `${data.active} active of ${data.total}`,
+        tools: [
+            primary("plus", "New", blue, ["apps.new"]),
+            #{ kind: "search", bind: "apps.query" },
+            #{ kind: "segments", bind: "apps.filter", options: ["Active", "All", "Closed"], color: blue },
+        ],
+        nodes: nodes,
+    }
+}
+
+// The side panel that slides open on a click. It fades in with `detail`.
+fn application_editor(data, rect, blue) {
+    let ui = data.ui;
+    let chosen = held(ui, "app.stage", "");
+    let stages = data.stages.iter().map(|s| #{ kind: "stage", stage: s, strong: s == chosen, on: ["set", "app.stage", s] }).collect::<Vec>();
+    let dash = |s| if s == "" { "—" } else { s };
+    let history = [];
+    if !data.history.is_empty() {
+        history.push(space(10.0));
+        history.push(caption("History"));
+        for change in data.history {
+            history.push(#{ kind: "text", text: `${change.field}: ${dash(change.old)} → ${dash(change.new)}`, size: 12.0, wrap: true });
+            history.push(#{ kind: "text", text: `${change.at} · ${change.source}`, size: 10.5, tone: "faint" });
+        }
+    }
+    #{
+        kind: "panel",
+        key: "editor",
+        rect: rect,
+        arrive: false,
+        opacity: data.detail,
+        items: [
+            #{
+                kind: "hbox",
+                items: [#{ kind: "heading", text: `#${data.editing}` }],
+                right: [button("cross", "", ["apps.close"])],
+            },
+            #{
+                kind: "scroll",
+                gap: 4.0,
+                items: [
+                    field("Company", "app.company"),
+                    field("Role", "app.role"),
+                    field("Location", "app.location"),
+                    caption("Stage"),
+                    #{ kind: "hbox", wrap: true, items: stages },
+                    space(6.0),
+                    #{ kind: "columns", items: [field("Applied", "app.applied"), field("Due", "app.due")] },
+                    field("Next step", "app.next_step"),
+                    #{ kind: "field", label: "Notes", bind: "app.notes", rows: 4 },
+                    space(4.0),
+                    #{ kind: "button", wide: true, icon: "check", text: "Save", color: blue, enabled: held(ui, "app.company", "").trim() != "", on: ["apps.save"] },
+                    history,
+                ],
+            },
+        ],
+    }
+}
+
+// ---- Fact cards -----------------------------------------------------------------------------
+
+// `data`: cards: [id, title, kind, private, sub, hit]..., kinds: every card type in order,
+//   open (the editor is open), draft_id ("" for a new card), dialog_age (seconds, up to 1.0).
+pub fn screen_cards(data, w, h) {
+    let slots = layout("cards", w, h, 0.0);
+    let ui = data.ui;
+    let purple = accent_of("cards");
+    let chosen = held(ui, "cards.kind", "");
+
+    // One glass capsule per type that has cards; the chosen one fills with its colour.
+    let pills = [#{ kind: "pill", key: "all", icon: "list", text: `All  ${data.cards.len()}`, color: purple, selected: chosen == "", on: ["set", "cards.kind", ""] }];
+    for kind in data.kinds {
+        let count = data.cards.iter().filter(|c| c.kind == kind).count();
+        if count > 0 {
+            let look = card_kind(kind);
+            pills.push(#{ kind: "pill", key: kind, icon: look[1], text: `${look[0]}  ${count}`, color: look[2], selected: chosen == kind, on: ["set", "cards.kind", kind] });
+        }
+    }
+
+    let tiles = data.cards.iter().filter(|c| chosen == "" || c.kind == chosen).filter(|c| c.hit).map(|c| {
+        let look = card_kind(c.kind);
+        #{
+            key: c.id,
+            icon: look[1],
+            color: look[2],
+            title: c.title,
+            sub: if c.sub == "" { look[0] } else { c.sub },
+            chip: if c.private { #{ icon: "lock", text: "Private", color: tone::red() } } else { () },
+            on: ["cards.open", c.id],
+        }
+    }).collect::<Vec>();
+    let private = data.cards.iter().filter(|c| c.private).count();
+
+    #{
+        title: "Fact Cards",
+        subtitle: `${data.cards.len()} facts · ${private} private`,
+        tools: [
+            primary("plus", "New", purple, ["cards.open", ""]),
+            #{ kind: "search", bind: "cards.query" },
+        ],
+        nodes: [
+            #{ kind: "plain", key: "kinds", rect: slots["kinds"], items: [#{ kind: "hscroll", items: pills }] },
+            #{ kind: "plain", key: "grid", rect: slots["grid"], bleed_y: 0.0, items: [#{ kind: "grid", tile: card_tile(), tiles: tiles }] },
+        ],
+        dialog: if data.open { card_dialog(data, slots["dialog"], purple) } else { () },
+    }
+}
+
+// The card editor: a sheet that springs up over the dimmed window.
+fn card_dialog(data, place, purple) {
+    let ui = data.ui;
+    let age = clamp(data.dialog_age / 0.45, 0.0, 1.0);
+    let s = spring(age);
+    let scale = 0.94 + 0.06 * s;
+    let rect = [
+        place[0] + place[2] * (1.0 - scale) / 2.0,
+        place[1] + place[3] * (1.0 - scale) / 2.0 + (1.0 - s) * 40.0,
+        place[2] * scale,
+        place[3] * scale,
+    ];
+    let chosen = held(ui, "card.type", "");
+    let kinds = data.kinds.iter().map(|k| {
+        let look = card_kind(k);
+        #{ kind: "chip", icon: look[1], text: look[0], color: look[2], strong: k == chosen, on: ["set", "card.type", k] }
+    }).collect::<Vec>();
+    let sure = held(ui, "card.confirm", false);
+    let trash = if data.draft_id == "" {
+        []
+    } else if sure {
+        [primary("trash", "Really move to Trash?", [0.92, 0.27, 0.25], ["cards.delete"])]
+    } else {
+        [button("trash", "Move to Trash", ["cards.delete"])]
+    };
+    #{
+        rect: rect,
+        opacity: clamp(age * 3.0, 0.0, 1.0),
+        dim: 0.6,
+        on_escape: ["cards.close"],
+        items: [
+            #{
+                kind: "hbox",
+                items: [#{ kind: "heading", text: if data.draft_id == "" { "New card" } else { data.draft_id } }],
+                right: [#{ kind: "toggle", bind: "card.private", color: tone::red() }, #{ kind: "text", text: "Private", tone: "soft", size: 13.0 }],
+            },
+            space(4.0),
+            #{ kind: "hbox", wrap: true, items: kinds },
+            space(8.0),
+            field("Title", "card.title"),
+            #{ kind: "columns", items: [field("Organisation", "card.org"), field("Period", "card.period")] },
+            field("Tags, comma separated", "card.tags"),
+            caption("Body (Markdown)"),
+            #{ kind: "editor", bind: "card.body", reserve: 58.0, rows: 8 },
+            space(8.0),
+            #{
+                kind: "hbox",
+                items: trash,
+                right: [
+                    #{ kind: "button", icon: "check", text: "Save", color: purple, enabled: held(ui, "card.title", "").trim() != "", on: ["cards.save"] },
+                    button("", "Cancel", ["cards.close"]),
+                ],
+            },
+        ],
+    }
+}
+
+// ---- Compose --------------------------------------------------------------------------------
+
+// `data`: targets: [id, name, repo, path]..., engine, busy, elapsed (seconds).
+pub fn screen_compose(data, w, h) {
+    let slots = layout("compose", w, h, 0.0);
+    let ui = data.ui;
+    let orange = accent_of("compose");
+    let chosen = held(ui, "compose.target", "");
+    let has_text = held(ui, "compose.output", "") != "";
+
+    let targets = data.targets.iter().map(|t| #{
+        kind: "row",
+        key: t.id,
+        h: 48.0,
+        selected: if t.id == chosen { orange } else { () },
+        lead: #{
+            kind: "icon",
+            icon: match t.repo {
+                "site" => "globe",
+                "journey" => "envelope",
+                _ => "doc",
+            },
+            color: orange,
+        },
+        title: t.name,
+        size: 13.0,
+        sub: `${t.repo}/${t.path}`,
+        on: ["compose.pick", t.id],
+    }).collect::<Vec>();
+
+    let status = if data.busy { [#{ kind: "text", text: `Writing… ${data.elapsed} s`, tone: "soft", size: 13.0 }] } else { [] };
+    #{
+        title: "Compose",
+        subtitle: "The AI writes a file from your fact cards. Nothing is committed.",
+        tools: [button("cpu", data.engine, ())],
+        nodes: [
+            #{
+                kind: "panel",
+                key: "targets",
+                rect: slots["targets"],
+                pad: 12.0,
+                items: [space(6.0), #{ kind: "title", icon: "doc", text: "Targets", color: orange, indent: 8.0 }, #{ kind: "scroll", items: targets }],
+            },
+            #{
+                kind: "panel",
+                key: "work",
+                rect: slots["work"],
+                items: [
+                    #{ kind: "field", label: "What do you need? (optional)", bind: "compose.need", rows: 2 },
+                    #{
+                        kind: "hbox",
+                        items: [#{ kind: "toggle", bind: "compose.private", color: tone::red() }, text("Include private cards")],
+                        right: [
+                            #{ kind: "button", icon: "wand", text: "Compose", color: orange, enabled: !data.busy && chosen != "", on: ["compose.run"] },
+                            status,
+                        ],
+                    },
+                    space(4.0),
+                    #{
+                        kind: "editor",
+                        bind: "compose.output",
+                        reserve: 56.0,
+                        rows: 12,
+                        radius: 16.0,
+                        stick: data.busy,
+                        placeholder: if data.busy { () } else { #{ icon: "wand", title: "Ready", text: "Press Compose. You can edit the text before you save it." } },
+                    },
+                    space(6.0),
+                    #{ kind: "hbox", items: [], right: [#{ kind: "button", icon: "save", text: "Save to file", enabled: has_text && !data.busy, on: ["compose.save"] }] },
+                ],
+            },
+        ],
+    }
+}
+
+// ---- Site -----------------------------------------------------------------------------------
+
+// `data`: loaded, content (the whole content.toml as a value), keys (its sections in order),
+//   error, report, building.
+pub fn screen_site(data, w, h) {
+    let slots = layout("site", w, h, 0.0);
+    let ui = data.ui;
+    let teal = accent_of("site");
+    let tools = [
+        #{ kind: "button", icon: "hammer", text: if data.building { "Building…" } else { "Check + build" }, enabled: !data.building, on: ["site.build"] },
+        button("seal", "Check", ["site.check"]),
+    ];
+    let subtitle = "vchudaev.dev settings. Saved to content.toml; nothing is committed.";
+    if !data.loaded {
+        let whole = [slots["sections"][0], slots["sections"][1], slots["values"][0] + slots["values"][2] - slots["sections"][0], slots["values"][3]];
+        return #{
+            title: "Site",
+            subtitle: subtitle,
+            tools: tools,
+            nodes: [#{ kind: "panel", rect: whole, items: [#{ kind: "empty", top: 80.0, title: "Could not read the site", text: data.error }] }],
+        };
+    }
+
+    let chosen = held(ui, "site.section", "");
+    let sections = data.keys.iter().map(|key| {
+        let value = data.content[key];
+        #{
+            kind: "row",
+            key: key,
+            h: 36.0,
+            selected: if key == chosen { teal } else { () },
+            title: capital(key),
+            right: if value is Vec { `${value.len()}` } else { "" },
+            on: ["set", "site.section", key],
+        }
+    }).collect::<Vec>();
+
+    let values = if chosen == "" { [] } else { site_tree(ui, chosen, chosen, data.content[chosen], 0, teal) };
+    if data.report != "" {
+        values.push(space(8.0));
+        values.push(#{ kind: "well", text: data.report });
+    }
+
+    #{
+        title: "Site",
+        subtitle: subtitle,
+        tools: tools,
+        nodes: [
+            #{ kind: "panel", key: "sections", rect: slots["sections"], pad: 12.0, items: [#{ kind: "scroll", items: sections }] },
+            #{
+                kind: "panel",
+                key: "values",
+                rect: slots["values"],
+                pad: 22.0,
+                items: [#{ kind: "heading", text: capital(chosen) }, space(4.0), #{ kind: "scroll", gap: 4.0, items: values }],
+            },
+        ],
+    }
+}
+
+// The name to show for one item of a list.
+fn item_title(item, index) {
+    if item is Object {
+        for key in ["title", "name", "label", "id", "slug"] {
+            if let Some(found) = item.get(key) {
+                if found is String && found != "" {
+                    return found;
+                }
+            }
+        }
+    }
+    `#${index + 1}`
+}
+
+// A text field that saves on Return or when you leave it.
+fn site_field(ui, name, hint, path, current, kind) {
+    let typed = held(ui, `site.edit.${path}`, current);
+    let label = if typed != current {
+        `${name}   · press Return to save`
+    } else if hint != "" {
+        `${name}   · ${hint}`
+    } else {
+        name
+    };
+    #{ kind: "field", key: path, label: label, bind: `site.edit.${path}`, original: current, rows: if current.len() > 90 { 3 } else { 1 }, commit: ["site.set", path, kind] }
+}
+
+// Any value of content.toml as controls. It calls itself for tables and lists inside.
+fn site_tree(ui, name, path, value, depth, accent) {
+    let out = [];
+    if value is Object {
+        if depth > 0 && name != "" {
+            out.push(#{ kind: "text", text: name, size: 12.5, tone: "soft", weight: 1 });
+        }
+        let keys = value.keys().collect::<Vec>();
+        keys.sort();
+        for key in keys {
+            out.extend(site_tree(ui, key, `${path}.${key}`, value[key], depth + 1, accent));
+        }
+    } else if value is Vec {
+        if value.iter().all(|v| v is String) {
+            // A list of words: one field, comma separated.
+            let joined = "";
+            for word in value {
+                if joined != "" {
+                    joined += ", ";
+                }
+                joined += word;
+            }
+            out.push(site_field(ui, name, "list, comma separated", path, joined, "list"));
+        } else {
+            if depth > 0 {
+                out.push(#{ kind: "text", text: `${name} · ${value.len()}`, size: 12.5, tone: "soft", weight: 1 });
+            }
+            let i = 0;
+            for item in value {
+                let item_path = `${path}[${i}]`;
+                let open = held(ui, `site.open.${item_path}`, false);
+                out.push(#{
+                    kind: "row",
+                    key: item_path,
+                    h: 38.0,
+                    well: true,
+                    lead: #{ kind: "arrow", open: open, color: accent },
+                    title: item_title(item, i),
+                    bold: true,
+                    on: ["set", `site.open.${item_path}`, !open],
+                });
+                if open {
+                    out.push(#{ kind: "indent", key: `in-${item_path}`, items: site_tree(ui, "", item_path, item, depth + 1, accent) });
+                    out.push(space(6.0));
+                }
+                i += 1;
+            }
+        }
+    } else if value is bool {
+        out.push(#{ kind: "hbox", key: path, items: [#{ kind: "toggle", value: value, color: accent, on: ["site.set_bool", path, !value] }, text(name)] });
+        out.push(space(4.0));
+    } else if value is String {
+        out.push(site_field(ui, name, "", path, value, "text"));
+    } else if value is i64 || value is f64 || value is u64 {
+        out.push(site_field(ui, name, "number", path, `${value}`, "number"));
+    }
+    out
+}
+
+// ---- Publish --------------------------------------------------------------------------------
+
+// `data`: repos: [kind, name, exists, branch, ahead, behind, public, changed: [path, code]...]...,
+//   ready, confirm (the repository whose "really push?" question is open), pushing, regenerating.
+// The app pushes only after ["publish.ask", repo] and then ["publish.push", repo]: two clicks.
+pub fn screen_publish(data, w, h) {
+    let slots = layout("publish", w, h, 0.0);
+    let ui = data.ui;
+    let green = accent_of("publish");
+    let nodes = [];
+    let i = 0;
+    for repo in data.repos {
+        nodes.push(#{ kind: "panel", key: `repo-${repo.kind}`, rect: slots[`repo.${i}`], items: repo_panel(data, ui, repo, green) });
+        i += 1;
+    }
+    if !data.ready {
+        nodes.push(#{ kind: "panel", rect: slots["repo.0"], items: [soft("Reading git…")] });
+    }
+    #{
+        title: "Publish",
+        subtitle: "Commit and push each repository. A push to vchudaev_site redeploys vchudaev.dev.",
+        tools: [
+            button("reload", "Refresh", ["publish.refresh"]),
+            #{ kind: "button", icon: "doc", text: if data.regenerating { "Building PDF and DOCX…" } else { "Regenerate resumes" }, enabled: !data.regenerating, on: ["publish.regen"] },
+        ],
+        nodes: nodes,
+    }
+}
+
+// The colour of a git status letter.
+fn change_color(code) {
+    if code.contains("?") || code.contains("A") {
+        tone::green()
+    } else if code.contains("D") {
+        tone::red()
+    } else {
+        tone::amber()
+    }
+}
+
+fn repo_panel(data, ui, repo, green) {
+    let clean = repo.changed.is_empty();
+    let head = #{
+        kind: "head",
+        icon: if clean { "seal" } else { "box" },
+        color: if clean { green } else { tone::amber() },
+        title: repo.name,
+        sub: if repo.exists { `${repo.branch}   ↑${repo.ahead} ↓${repo.behind}` } else { "not a git repository" },
+        chip: if repo.public { #{ icon: "eye", text: "Public", color: tone::amber() } } else { #{ icon: "lock", text: "Private" } },
+    };
+    if clean {
+        return [head, space(6.0), soft("Clean. Nothing to publish.")];
+    }
+
+    let skip = |file| `publish.skip.${repo.kind}/${file.path}`;
+    let chosen = repo.changed.iter().filter(|f| !held(ui, skip(f), false)).count();
+    let files = repo.changed.iter().map(|f| {
+        let on = !held(ui, skip(f), false);
+        #{
+            kind: "hbox",
+            key: f.path,
+            items: [
+                #{ kind: "tick", value: on, color: green, on: ["set", skip(f), on] },
+                #{ kind: "tag", text: f.code, color: change_color(f.code) },
+                #{ kind: "text", text: f.path, mono: true, size: 11.5 },
+            ],
+        }
+    }).collect::<Vec>();
+
+    let message = held(ui, `publish.msg.${repo.kind}`, "");
+    let count = if chosen == 1 { "1 file" } else { `${chosen} files` };
+    let ready = chosen > 0 && message.trim() != "" && data.pushing == "";
+    let action = if data.pushing == repo.kind {
+        #{ kind: "button", wide: true, icon: "arrow-up", text: "Pushing…", color: green, enabled: false }
+    } else if data.confirm == repo.kind {
+        // The second step: say plainly where the files go.
+        #{
+            kind: "columns",
+            items: [
+                #{ kind: "button", wide: true, id: "cancel", icon: "cross", text: "Cancel", color: [0.45, 0.47, 0.55], on: ["publish.cancel"] },
+                #{
+                    kind: "button",
+                    wide: true,
+                    id: "yes",
+                    icon: "arrow-up",
+                    text: if repo.public { `Yes, push ${count} to public GitHub` } else { `Yes, push ${count}` },
+                    color: [1.0, 0.45, 0.2],
+                    on: ["publish.push", repo.kind],
+                },
+            ],
+        }
+    } else {
+        #{ kind: "button", wide: true, icon: "arrow-up", text: `Commit and push ${count}`, color: green, enabled: ready, on: ["publish.ask", repo.kind] }
+    };
+
+    [
+        head,
+        space(6.0),
+        #{ kind: "scroll", reserve: 118.0, min: 40.0, gap: 3.0, items: files },
+        field("Commit message", `publish.msg.${repo.kind}`),
+        action,
+    ]
+}
+
+// ---- Analytics ------------------------------------------------------------------------------
+
+// 12345 becomes "12,345".
+fn group(n) {
+    let digits = `${n}`;
+    let out = "";
+    let left = digits.len();
+    for ch in digits.chars() {
+        if out != "" && left % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+        left -= 1;
+    }
+    out
+}
+
+// `data`: days: [date, short, visits, page_views, requests]..., oldest first.
+pub fn screen_analytics(data, w, h) {
+    let slots = layout("analytics", w, h, 0.0);
+    let indigo = accent_of("analytics");
+    let days = data.days;
+    let sum = |pick| days.iter().fold(0, |total, day| total + pick(day));
+    let today = if days.is_empty() { 0 } else { days[days.len() - 1].visits };
+    let tiles = [
+        ["Visits", sum(|d| d.visits), "walk", indigo],
+        ["Page views", sum(|d| d.page_views), "eye", tone::teal()],
+        ["Requests", sum(|d| d.requests), "bolt", [1.0, 0.33, 0.58]],
+        ["Visits today", today, "sun", tone::orange()],
+    ];
+    let nodes = [];
+    let i = 0;
+    for t in tiles {
+        nodes.push(#{ kind: "stat", rect: slots[`stat.${i}`], label: t[0], value: group(t[1]), icon: t[2], color: t[3] });
+        i += 1;
+    }
+
+    // The switch in the header picks the line.
+    let pick = match held(data.ui, "analytics.metric", 0) {
+        0 => |d| d.visits,
+        1 => |d| d.page_views,
+        _ => |d| d.requests,
+    };
+    let chart = if days.len() < 2 {
+        #{ kind: "empty", title: "No data yet", text: "The main app fills this in when a Cloudflare token is set in its Settings." }
+    } else {
+        #{
+            kind: "plot",
+            values: days.iter().map(|d| pick(d)).collect::<Vec>(),
+            labels: days.iter().map(|d| d.short).collect::<Vec>(),
+            tips: days.iter().map(|d| `${d.date}   ${group(pick(d))}`).collect::<Vec>(),
+            color: indigo,
+            // The line draws itself from the left when the screen opens.
+            reveal: ease_out(data.since / 0.9),
+        }
+    };
+    nodes.push(#{ kind: "panel", key: "chart", rect: slots["chart"], pad: 22.0, items: [#{ kind: "title", icon: "chart", text: "Daily", color: indigo }, chart] });
+
+    #{
+        title: "Analytics",
+        subtitle: `vchudaev.dev traffic from Cloudflare, ${days.len()} days on record`,
+        tools: [#{ kind: "segments", bind: "analytics.metric", options: ["Visits", "Page views", "Requests"], color: indigo }],
+        nodes: nodes,
+    }
+}
+
+// ---- Settings -------------------------------------------------------------------------------
+
+fn slider(label, key, otherwise, color) {
+    #{ kind: "slider", label: label, bind: key, otherwise: otherwise, color: color }
+}
+
+// `data`: engines: [id, name]..., engine (the id in use), dark, prefs_file.
+// Everything here is kept in data.ui under "prefs.*"; theme() and scene() read it as `prefs`.
+pub fn screen_settings(data, w, h) {
+    let slots = layout("settings", w, h, 0.0);
+    let ui = data.ui;
+    let grey = accent_of("settings");
+    let blue = tone::blue();
+    let all = palettes();
+    let chosen = held(ui, "prefs.palette", 0);
+    let custom = chosen == all.len() - 1;
+
+    // What each set looks like: the custom one shows the hues of its sliders.
+    let options = [];
+    let n = 0;
+    for p in all {
+        let clouds = if n == all.len() - 1 {
+            let vivid = held(ui, "prefs.vivid", 0.85);
+            let own = [];
+            for i in 0..4 {
+                own.push([held(ui, `prefs.hue.${i}`, p.clouds[i][0]), 0.25 + 0.72 * vivid, 0.58]);
+            }
+            own
+        } else {
+            p.clouds
+        };
+        options.push(#{ name: p.name, colors: clouds.iter().map(|c| hsl(c[0], c[1], c[2])).collect::<Vec>() });
+        n += 1;
+    }
+
+    let own = if custom {
+        let defaults = all[all.len() - 1].clouds;
+        let rows = [space(10.0), #{ kind: "title", icon: "sliders", text: "Your colours", color: blue }];
+        for i in 0..4 {
+            rows.push(#{ kind: "slider", label: `Cloud ${i + 1}`, bind: `prefs.hue.${i}`, otherwise: defaults[i][0], rainbow: true });
+        }
+        rows.push(slider("Vividness", "prefs.vivid", 0.85, blue));
+        rows
+    } else {
+        [space(10.0), caption("Pick Custom to mix your own four colours.")]
+    };
+
+    let engines = data.engines.iter().map(|e| #{
+        kind: "row",
+        key: e.id,
+        h: 40.0,
+        selected: if e.id == data.engine { mix(blue, tone::white(), 0.1) } else { () },
+        lead: #{ kind: "icon", icon: "cpu", color: blue },
+        title: e.name,
+        size: 13.0,
+        on: ["settings.engine", e.id],
+    }).collect::<Vec>();
+
+    #{
+        title: "Settings",
+        subtitle: "The look of this window. Every change shows at once and is kept.",
+        tools: [button("reload", "Reset look", ["prefs.reset"])],
+        nodes: [
+            #{
+                kind: "panel",
+                key: "app",
+                rect: slots["app"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "gear", text: "General", color: grey },
+                        #{ kind: "hbox", items: [text("Appearance")], right: [#{ kind: "segments", bind: "prefs.appearance", options: ["System", "Light", "Dark"], color: blue }] },
+                        space(4.0),
+                        soft("Compose writes with"),
+                        engines,
+                        space(4.0),
+                        #{ kind: "hbox", items: [text("Interface script"), caption("glass.rn, Rune")], right: [button("code", "Open script", ["script.open"])] },
+                        caption(`Kept in ${data.prefs_file}`),
+                    ],
+                }],
+            },
+            #{
+                kind: "panel",
+                key: "text",
+                rect: slots["text"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "note", text: "Text", color: tone::orange() },
+                        #{ kind: "segments", bind: "prefs.font", options: typefaces().iter().map(|f| f[0]).collect::<Vec>(), color: tone::orange() },
+                        space(4.0),
+                        slider("Size", "prefs.text_size", 0.4, tone::orange()),
+                        slider("Weight", "prefs.text_weight", 0.4, tone::orange()),
+                        #{
+                            kind: "hbox",
+                            items: [text("Crisp text"), caption("snap letters to pixels")],
+                            right: [#{ kind: "toggle", bind: "prefs.crisp", color: tone::orange() }],
+                        },
+                        space(6.0),
+                        #{ kind: "well", items: [
+                            #{ kind: "heading", text: "The quick brown fox", size: 20.0 },
+                            #{ kind: "text", text: "Semibold: 2 active applications, 53 fact cards", weight: 1 },
+                            text("Regular: jumps over the lazy dog, 0123456789"),
+                            caption("Caption: Monday, December 7, 2026"),
+                        ] },
+                    ],
+                }],
+            },
+            #{
+                kind: "panel",
+                key: "colours",
+                rect: slots["colours"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "sparkles", text: "Colour palette", color: accent_of("overview"), note: "the clouds behind the glass" },
+                        #{ kind: "swatches", bind: "prefs.palette", options: options, color: blue },
+                        own,
+                    ],
+                }],
+            },
+            #{
+                kind: "panel",
+                key: "glass",
+                rect: slots["glass"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "stack", text: "Glass", color: tone::teal() },
+                        slider("Glass body", "prefs.density", if data.dark { 0.52 } else { 0.48 }, tone::teal()),
+                        caption("More body: calmer panels, easier text. Less: more colour shows through."),
+                        slider("Window opacity", "prefs.window", 1.0, tone::teal()),
+                        caption("Lower it and the desktop shows through the window, blurred."),
+                        slider("Frost", "prefs.blur", 0.45, tone::teal()),
+                        slider("Motion", "prefs.motion", 0.6, tone::teal()),
+                        #{
+                            kind: "hbox",
+                            items: [text("Soap bubbles")],
+                            right: [#{ kind: "toggle", id: "bubbles", value: held(ui, "prefs.bubbles", true), color: tone::teal(), on: ["set", "prefs.bubbles", !held(ui, "prefs.bubbles", true)] }],
+                        },
+                    ],
+                }],
+            },
+        ],
+    }
+}
+
+// ---- The living scene -----------------------------------------------------------------------
+
+// Soap bubbles that rise slowly in front of the interface. A generator: it hands out one
+// bubble at a time, [x, y, radius, colour, tint, opacity].
+fn bubbles(section, t, w, h) {
+    let count = match section {
+        "overview" => 6,
+        "analytics" => 5,
+        "publish" => 4,
+        _ => 3,
+    };
+    let accent = accent_of(section);
+    for i in 0..count {
+        let k = i as f64;
+        // Each bubble has its own speed, lane and size.
+        let speed = 9.0 + 5.0 * sin(k * 12.9898) * sin(k * 12.9898);
+        let lane = 0.08 + 0.84 * (k * 0.618034 - floor(k * 0.618034));
+        let radius = 13.0 + 15.0 * (k * 0.414214 - floor(k * 0.414214));
+        let travel = h + radius * 4.0;
+        let trip = (t * speed + k * 311.0) / travel;
+        let along = trip - floor(trip);
+        let x = w * lane + 22.0 * sin(t * 0.6 + k * 2.4);
+        let y = h + radius * 2.0 - along * travel;
+        // Fade in at the bottom, out at the top.
+        let fade = clamp(along * 8.0, 0.0, 1.0) * clamp((1.0 - along) * 8.0, 0.0, 1.0);
+        yield [x, y, radius, mix(accent, tone::white(), 0.55), 0.10, 0.34 * fade];
+    }
+}
+
+// Called every frame: t is seconds since the app started, `prefs` is what Settings holds.
+pub fn scene(section, t, w, h, prefs) {
+    // 1.0 is the motion the look was drawn for; the slider in Settings runs from still to lively.
+    let life = held(prefs, "motion", 0.6) / 0.6;
+    let list = [];
+    if held(prefs, "bubbles", true) {
+        for b in bubbles(section, t, w, h) {
+            list.push(b);
+        }
+    }
+    // The colour clouds sway a little around the colours of the chosen palette.
+    let palette = [];
+    let i = 0;
+    for c in clouds_of(prefs) {
+        let hue = c[0] + 0.035 * life * sin(t * 0.11 + (i as f64) * 1.7);
+        palette.push(hsl(hue, c[1], c[2]));
+        i += 1;
+    }
+    #{
+        bubbles: list,
+        palette: palette,
+        // The background breathes.
+        energy: life * (1.0 + 0.18 * sin(t * 0.23)),
+    }
+}
