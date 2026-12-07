@@ -156,8 +156,9 @@ Tools: `list_cards`, `get_card`, `upsert_card`, `delete_card`, `list_application
 | `src/ui/theme.rs`, `icons.rs`, `juice.rs` | Pixel style, icons, particles |
 | `src/ui/scene.rs` | Backdrop, 3D deploy scene, sound |
 | `scripts/*.rn` | Rune scripts |
+| `Tools/resume-gen` | Standalone tool: resume Markdown to PDF and DOCX |
 
-PDF and DOCX for resumes come from `resume-gen/generate.mjs` of the old app (path in Settings, General).
+PDF and DOCX for resumes come from `Tools/resume-gen`, a separate command-line tool in this repo (see `Tools/resume-gen/README.md`). The app bundle carries a copy of it.
 
 ## Tests
 

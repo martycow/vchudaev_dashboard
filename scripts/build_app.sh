@@ -8,12 +8,15 @@ APP="build/vchudaev Dashboard.app"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
 cargo build --release
+# The resume generator is a tool of its own; the app carries a copy.
+(cd Tools/resume-gen && cargo build --release)
 
 # Assemble next to the old bundle, then swap, so a failed build keeps the old app.
 NEW="build/.new.app"
 /bin/rm -rf "build/.new.app"
 mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
 cp target/release/dashboard "$NEW/Contents/MacOS/dashboard"
+cp Tools/resume-gen/target/release/resume-gen "$NEW/Contents/MacOS/resume-gen"
 cp assets/AppIcon.icns "$NEW/Contents/Resources/AppIcon.icns"
 cat > "$NEW/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

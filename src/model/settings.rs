@@ -138,8 +138,6 @@ pub struct Settings {
     pub resume_repo: String,
     pub site_repo: String,
     pub manager_repo: String,
-    /// Folder with generate.mjs (Markdown to PDF and DOCX).
-    pub resume_gen_dir: String,
     pub facts_subpath: String,
     pub applications_subpath: String,
     /// claudeAPI | openAIAPI | claudeCLI
@@ -175,7 +173,6 @@ impl Default for Settings {
             resume_repo: "~/Documents/Career/vchudaev_resume".into(),
             site_repo: "~/Documents/Career/vchudaev_site".into(),
             manager_repo: env!("CARGO_MANIFEST_DIR").into(),
-            resume_gen_dir: default_resume_gen(),
             facts_subpath: "facts".into(),
             applications_subpath: "Applications.md".into(),
             provider: "claudeAPI".into(),
@@ -195,14 +192,6 @@ impl Default for Settings {
             accent: "aurora".into(),
         }
     }
-}
-
-fn default_resume_gen() -> String {
-    let own = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resume-gen");
-    if own.join("node_modules").exists() {
-        return own.to_string_lossy().into();
-    }
-    "~/Documents/Career/vchudaev_site_manager/resume-gen".into()
 }
 
 pub fn expand(path: &str) -> PathBuf {
@@ -273,7 +262,6 @@ impl Settings {
                     let d = Settings::default();
                     s.version = d.version;
                     s.manager_repo = d.manager_repo;
-                    s.resume_gen_dir = d.resume_gen_dir;
                     s.save();
                     return s;
                 }

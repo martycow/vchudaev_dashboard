@@ -19,22 +19,82 @@ pub fn classify(from, subject, body) {
     let b = body.to_lowercase();
     let all = `${s}\n${b}`;
 
+    // Job alerts and newsletters use the same words as real replies. Skip them first.
+    if has(s, [
+        "job alert",
+        "new jobs",
+        "jobs for you",
+        "jobs you may",
+        "recommended jobs",
+        "jobs matching",
+        "newsletter",
+        "digest",
+        "webinar",
+        "is hiring",
+        "are hiring",
+    ]) {
+        return "";
+    }
+
+    let wants_to_talk = has(all, [
+        "schedule an interview",
+        "schedule a call",
+        "schedule a time",
+        "schedule time",
+        "invite you to interview",
+        "invite you to an interview",
+        "interview invitation",
+        "phone screen",
+        "like to speak with you",
+        "love to chat",
+        "set up a call",
+        "set up a time",
+        "availability for a",
+        "your availability",
+        "book a time",
+        "calendly.com",
+    ]);
+
+    // Phrases that only a rejection has.
     if has(all, [
-        "unfortunately",
         "not moving forward",
+        "will not move on",
+        "will not move forward",
+        "not moving on",
         "not be moving forward",
+        "not to move forward",
         "decided not to proceed",
         "decided to move forward with other",
         "move forward with other candidates",
+        "moving forward with other candidates",
         "pursue other candidates",
+        "pursue other applicants",
         "other candidates whose",
         "will not be proceeding",
         "won't be moving forward",
         "not selected",
+        "not been selected",
         "position has been filled",
         "position has been closed",
         "no longer under consideration",
         "we regret to inform",
+        "unable to offer you",
+        "will not be advancing",
+    ]) {
+        return "rejected";
+    }
+
+    // "Unfortunately" alone is weak: it counts only in a letter about an
+    // application that does not ask for a call.
+    if all.contains("unfortunately") && !wants_to_talk && has(all, [
+        "your application",
+        "your candidacy",
+        "your interest",
+        "the position",
+        "this position",
+        "the role",
+        "this role",
+        "applying",
     ]) {
         return "rejected";
     }
@@ -43,18 +103,7 @@ pub fn classify(from, subject, body) {
         return "offer";
     }
 
-    if has(all, [
-        "schedule an interview",
-        "schedule a call",
-        "schedule time",
-        "invite you to interview",
-        "interview invitation",
-        "phone screen",
-        "like to speak with you",
-        "set up a call",
-        "availability for a",
-        "calendly.com",
-    ]) {
+    if wants_to_talk {
         return "interview";
     }
 
@@ -68,6 +117,8 @@ pub fn classify(from, subject, body) {
         "codesignal",
         "codility",
         "complete the assessment",
+        "test assignment",
+        "technical test",
     ]) {
         return "assessment";
     }
@@ -83,6 +134,10 @@ pub fn classify(from, subject, body) {
         "your application was sent",
         "application submitted",
         "successfully applied",
+        "application has been received",
+        "application has been submitted",
+        "we got your application",
+        "indeed application:",
     ]) {
         return "applied";
     }

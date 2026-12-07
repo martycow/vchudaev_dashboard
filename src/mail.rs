@@ -83,7 +83,25 @@ fn connect(m: &MailSettings) -> Result<Session, String> {
     let password = keychain::get(keychain::IMAP).ok_or("Mail: no password in the Keychain. Add it in Settings → Mail.")?;
     let tls = native_tls::TlsConnector::builder().build().map_err(|e| e.to_string())?;
     let client = imap::connect((m.host.as_str(), m.port), &m.host, &tls).map_err(|e| format!("IMAP connect: {e}"))?;
-    client.login(m.user.trim(), password).map_err(|e| format!("IMAP login: {}", e.0))
+    client.login(m.user.trim(), password).map_err(|e| login_hint(&e.0.to_string(), m))
+}
+
+/// A login error with the usual causes, so the fix is clear without a search.
+fn login_hint(error: &str, m: &MailSettings) -> String {
+    let lower = error.to_lowercase();
+    let auth = ["authenticationfailed", "invalid credentials", "authentication failed", "login failed"].iter().any(|k| lower.contains(k));
+    if !auth {
+        return format!("IMAP login: {error}");
+    }
+    let mut hint = format!("IMAP login: the server refused the account {}. Check these three things. ", m.user.trim());
+    hint += "1) Account: it must be the real mailbox. If this address is an alias, log in with the main address of the mailbox and keep the alias in \"Only mail sent to\". ";
+    if m.host.contains("gmail") {
+        hint += "2) Password: Google needs an app password (16 letters, myaccount.google.com/apppasswords, made while signed in to that mailbox), not the usual password. ";
+        hint += "3) IMAP access: in Google Workspace Admin it is under Apps, Google Workspace, Gmail, End User Access.";
+    } else {
+        hint += "2) Password: many providers need an app password when two-step sign-in is on. 3) IMAP access must be on for the mailbox.";
+    }
+    hint
 }
 
 /// Logs in and returns the number of messages in the mailbox.
@@ -146,7 +164,10 @@ pub fn parse_message(uid: u32, raw: &[u8]) -> Option<MailMessage> {
         .and_then(|d| chrono::DateTime::from_timestamp(d.to_timestamp(), 0))
         .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
         .unwrap_or_else(crate::model::today);
-    let body: String = msg.body_text(0).map(|b| b.chars().take(6000).collect()).unwrap_or_default();
+    // Many senders put a stub in the text part and the real letter in HTML.
+    let text = msg.body_text(0).map(|b| b.to_string()).unwrap_or_default();
+    let html = msg.body_html(0).map(|b| mail_parser::decoders::html::html_to_text(&b)).unwrap_or_default();
+    let body = clean_body(if text.trim().chars().count() < 120 && html.trim().len() > text.trim().len() { &html } else { &text });
     Some(MailMessage {
         uid,
         date,
@@ -157,9 +178,71 @@ pub fn parse_message(uid: u32, raw: &[u8]) -> Option<MailMessage> {
     })
 }
 
+// ---- reading
+
+/// Leaves the part of a body that the sender wrote: no quoted replies, no
+/// invisible characters, no link-only lines, no runs of blank lines.
+pub fn clean_body(text: &str) -> String {
+    let mut out = String::new();
+    let mut blank = false;
+    for line in text.lines() {
+        let line: String = line
+            .chars()
+            .filter(|c| !matches!(c, '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}' | '\u{00ad}' | '\u{034f}'))
+            .map(|c| if c == '\u{00a0}' || c == '\t' { ' ' } else { c })
+            .collect();
+        let t = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lower = t.to_lowercase();
+        // Everything below a reply header is somebody else's older text.
+        if (lower.starts_with("on ") && lower.ends_with("wrote:")) || lower.starts_with("-----original message") || lower.starts_with("from:") && out.len() > 200 {
+            break;
+        }
+        if t.starts_with('>') || ((t.starts_with("http://") || t.starts_with("https://")) && !t.contains(' ')) {
+            continue;
+        }
+        if t.is_empty() {
+            blank = !out.is_empty();
+            continue;
+        }
+        if blank {
+            out.push('\n');
+            blank = false;
+        }
+        out += &t;
+        out.push('\n');
+    }
+    out.trim_end().chars().take(6000).collect()
+}
+
+/// Hiring platforms and mail hosts. Their domain says nothing about the employer.
+const PLATFORMS: &[&str] = &[
+    "greenhouse", "greenhouse-mail", "lever", "hire", "ashbyhq", "ashby", "myworkday", "myworkdayjobs", "workday", "smartrecruiters", "icims", "jobvite", "bamboohr",
+    "workable", "workablemail", "recruitee", "teamtailor", "breezy", "jazzhr", "applytojob", "rippling", "gem", "dover", "linkedin", "indeed", "glassdoor", "ziprecruiter",
+    "wellfound", "angel", "otta", "gmail", "googlemail", "google", "outlook", "hotmail", "yahoo", "icloud", "proton", "protonmail", "mailchimp", "sendgrid", "amazonses",
+    "hubspot", "calendly",
+];
+
+/// "jobs@mail.riotgames.com" -> "riotgames". None for hiring platforms and public mail hosts.
+fn sender_org(addr: &str) -> Option<String> {
+    let domain = addr.rsplit_once('@')?.1.to_lowercase();
+    let labels: Vec<&str> = domain.split('.').filter(|l| !l.is_empty()).collect();
+    if labels.len() < 2 {
+        return None;
+    }
+    // "co.uk" style endings have a short second-to-last label.
+    let last = labels.len() - 1;
+    let at = if labels.len() >= 3 && labels[last].len() == 2 && labels[last - 1].len() <= 3 { last - 2 } else { last - 1 };
+    let org = labels[at].to_string();
+    (!PLATFORMS.contains(&org.as_str()) && org.len() >= 3).then_some(org)
+}
+
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
+}
+
 // ---- matching
 
-/// "Eleventh Hour Games (Krafton)" → ["eleventh hour games", "krafton"].
+/// "Eleventh Hour Games (Krafton), Inc." -> ["eleventh hour games", "krafton"].
 fn company_keys(company: &str) -> Vec<String> {
     let lower = company.to_lowercase();
     let mut keys = vec![];
@@ -168,7 +251,12 @@ fn company_keys(company: &str) -> Vec<String> {
         None => (lower.trim().to_string(), String::new()),
     };
     for k in [main, paren] {
-        let k = k.trim_start_matches("via ").trim_start_matches("now ").trim().to_string();
+        let mut k = k.trim_start_matches("via ").trim_start_matches("now ").trim_start_matches("formerly ").trim().to_string();
+        for suffix in [", inc.", ", inc", " inc.", " inc", ", llc", " llc", " ltd.", " ltd", " gmbh", " corp.", " corp", " co."] {
+            if let Some(cut) = k.strip_suffix(suffix) {
+                k = cut.trim().to_string();
+            }
+        }
         if k.len() >= 3 && !["indeed", "linkedin", "talent sdk"].contains(&k.as_str()) {
             keys.push(k);
         }
@@ -192,14 +280,24 @@ fn contains_word(text: &str, word: &str) -> bool {
     false
 }
 
+/// How many of the role's own words (longer than three letters) the text has.
+fn role_overlap(role: &str, text: &str) -> usize {
+    role.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 3 && contains_word(text, w)).count()
+}
+
 fn match_row<'a>(msg: &MailMessage, rows: &'a [JobApplication]) -> Option<&'a JobApplication> {
-    let head = format!("{} {} {}", msg.from_name, msg.from_addr.replace(['@', '.', '-'], " "), msg.subject).to_lowercase();
+    let head = format!("{} {}", msg.from_name, msg.subject).to_lowercase();
     let body: String = msg.body.chars().take(2500).collect::<String>().to_lowercase();
+    let org = sender_org(&msg.from_addr);
     let mut best: Option<(i32, &JobApplication)> = None;
     for row in rows {
         let mut score = 0;
         for key in company_keys(&row.company) {
-            if contains_word(&head, &key) {
+            let flat = squash(&key);
+            // The sender's own domain is the strongest sign, then the subject, then the text.
+            if org.as_ref().is_some_and(|o| flat.len() >= 4 && (*o == flat || o.starts_with(&flat) || flat.starts_with(o.as_str()) && o.len() >= 5)) {
+                score = score.max(4);
+            } else if contains_word(&head, &key) {
                 score = score.max(3);
             } else if contains_word(&body, &key) {
                 score = score.max(1);
@@ -208,9 +306,16 @@ fn match_row<'a>(msg: &MailMessage, rows: &'a [JobApplication]) -> Option<&'a Jo
         if score == 0 {
             continue;
         }
+        // With several rows for one company, the role and the stage pick the row.
         let role = row.role.to_lowercase();
-        if role.len() >= 6 && (head.contains(&role) || body.contains(&role)) {
-            score += 2;
+        let all = format!("{head}\n{body}");
+        if role.len() >= 6 && all.contains(&role) {
+            score += 3;
+        } else {
+            score += role_overlap(&role, &all).min(2) as i32;
+        }
+        if !matches!(row.stage.as_str(), "rejected" | "withdrawn") {
+            score += 1;
         }
         // Later rows win ties: the newest application is the likely subject.
         if best.is_none_or(|(s, b)| score > s || (score == s && row.applied >= b.applied)) {
@@ -220,45 +325,99 @@ fn match_row<'a>(msg: &MailMessage, rows: &'a [JobApplication]) -> Option<&'a Jo
     best.map(|(_, r)| r)
 }
 
-fn between<'a>(text: &'a str, lower: &str, after: &str, stops: &[&str]) -> Option<&'a str> {
-    let i = lower.find(after)? + after.len();
-    let rest = &text[i..];
-    let rest_lower = &lower[i..];
+/// The text after `marker`, up to the first stop. `text` and `lower` are the same string in two cases.
+fn between<'a>(text: &'a str, lower: &str, marker: &str, stops: &[&str]) -> Option<&'a str> {
+    let i = lower.find(marker)? + marker.len();
+    let rest = text.get(i..)?;
+    let rest_lower = lower.get(i..)?;
     let mut end = rest.len();
     for stop in stops {
         if let Some(j) = rest_lower.find(stop) {
             end = end.min(j);
         }
     }
-    let s = rest[..end].trim().trim_matches(|c: char| c == '!' || c == '.' || c == ':' || c == '"' || c == ',');
-    if s.is_empty() || s.len() > 70 { None } else { Some(s.trim()) }
+    let s = rest.get(..end)?.trim().trim_matches(|c: char| matches!(c, '!' | '.' | ':' | '"' | ',' | '\'' | '“' | '”' | '(' | ')'));
+    if s.is_empty() || s.chars().count() > 70 { None } else { Some(s.trim()) }
 }
 
-/// Best effort: company and role of a "thank you for applying" message.
+const COMPANY_MARKERS: &[&str] = &[
+    " position at ", " role at ", " opening at ", " job at ", " opportunity at ", " team at ", "application was sent to ", "applying to ", "application to ", "applying at ",
+    "application at ", "applied to ", "interest in joining ", "interest in working at ", "interest in ", "careers at ",
+];
+const COMPANY_STOPS: &[&str] = &[" - ", " | ", "!", ". ", ".\n", "\n", ",", " for the ", " for our ", " position", " role", " has been", " was ", " is ", " and ", " we ", "; "];
+const ROLE_MARKERS: &[&str] = &[
+    "for the position of ", "for the role of ", "indeed application: ", "applying for the ", "applying to the ", "application for the ", "applied for the ", "interest in the ",
+    "application for ", "applying for ", "applied for ", "for the ", "for our ",
+];
+const ROLE_STOPS: &[&str] = &[" position", " role", " opening", " job", " opportunity", " at ", " with ", " - ", " | ", "!", ". ", ".\n", "\n", ",", " here", " has "];
+
+fn usable_company(c: &str) -> bool {
+    let l = c.to_lowercase();
+    c.chars().any(|ch| ch.is_alphabetic()) && !["the ", "our ", "this ", "a ", "an ", "us", "our", "your "].iter().any(|p| l.starts_with(p) || l == *p)
+}
+
+fn usable_role(r: &str) -> bool {
+    let l = r.to_lowercase();
+    r.chars().any(|ch| ch.is_alphabetic())
+        && !["position", "role", "job", "opportunity", "following", "team", "company", "time", "update", "your", "our", "this", "that", "next", "moment"].iter().any(|w| l == *w || l.starts_with(&format!("{w} ")))
+}
+
+fn tidy_company(c: &str) -> String {
+    let mut c = c.trim().to_string();
+    for suffix in [", Inc.", ", Inc", " Inc.", " Inc", ", LLC", " LLC", " Ltd.", " Ltd"] {
+        if let Some(cut) = c.strip_suffix(suffix) {
+            c = cut.trim().to_string();
+        }
+    }
+    c
+}
+
+/// The employer from a sender name like "Riot Games Recruiting" or "Acme via Greenhouse".
+fn company_from_sender(name: &str) -> String {
+    let mut name = name.to_string();
+    for sep in [" via ", " @ ", " | ", " - "] {
+        if let Some((a, b)) = name.split_once(sep) {
+            // "Workday @ Acme" names the platform first; everything else names the employer first.
+            name = if PLATFORMS.contains(&squash(a).as_str()) { b.to_string() } else { a.to_string() };
+        }
+    }
+    for junk in [
+        "Recruiting Team", "Recruiting", "Recruitment", "Recruiter", "Careers", "Talent Acquisition", "Talent Team", "Talent", "Hiring Team", "Hiring", "People Team", "People Ops", "Team",
+        "Jobs", "HR", "no-reply", "noreply", "No Reply", "Notifications", "Notification", "Applications", "@",
+    ] {
+        name = name.replace(junk, " ");
+    }
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    // "Indeed Apply", "LinkedIn Job Alerts": the first word names a platform, not an employer.
+    let first = name.split_whitespace().next().map(squash).unwrap_or_default();
+    if PLATFORMS.contains(&first.as_str()) || PLATFORMS.contains(&squash(&name).as_str()) { String::new() } else { tidy_company(&name) }
+}
+
+/// Best effort: company and role of a message about an application.
+/// The subject is read first, then the start of the body, then the sender name.
 fn guess_company_role(msg: &MailMessage) -> (String, String) {
-    let subject = msg.subject.as_str();
-    let lower = subject.to_lowercase();
-    let stops = [" - ", " | ", "!", " for the ", " position", " role", ". ", " has been", " was "];
+    let start: String = msg.body.chars().take(700).collect();
+    let texts = [msg.subject.clone(), start];
     let mut company = String::new();
-    for marker in ["applying to ", "application to ", "application was sent to ", "interest in ", "applying at ", "application at "] {
-        if let Some(c) = between(subject, &lower, marker, &stops) {
-            company = c.to_string();
-            break;
+    let mut role = String::new();
+    for text in &texts {
+        let lower = text.to_lowercase();
+        // to_lowercase can change byte lengths; the markers are only safe when it did not.
+        if lower.len() != text.len() {
+            continue;
+        }
+        if company.is_empty() {
+            company = COMPANY_MARKERS.iter().filter_map(|m| between(text, &lower, m, COMPANY_STOPS)).find(|c| usable_company(c)).map(tidy_company).unwrap_or_default();
+        }
+        if role.is_empty() {
+            role = ROLE_MARKERS.iter().filter_map(|m| between(text, &lower, m, ROLE_STOPS)).find(|r| usable_role(r)).unwrap_or_default().to_string();
         }
     }
     if company.is_empty() {
-        let mut name = msg.from_name.clone();
-        for junk in ["Recruiting", "Recruitment", "Careers", "Talent Acquisition", "Talent", "Hiring Team", "Hiring", "Team", "Jobs", "HR", "no-reply", "noreply", "Notifications", "@"] {
-            name = name.replace(junk, " ");
-        }
-        company = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        company = company_from_sender(&msg.from_name);
     }
-    let mut role = String::new();
-    for marker in ["for the position of ", "application for ", "applying for the ", "applying for ", "for the "] {
-        if let Some(r) = between(subject, &lower, marker, &[" at ", " position", " role", " - ", " | ", "!", " with "]) {
-            role = r.to_string();
-            break;
-        }
+    if role.eq_ignore_ascii_case(&company) {
+        role.clear();
     }
     (company, role)
 }
@@ -332,6 +491,28 @@ pub fn analyze(msgs: &[MailMessage], doc: &ApplicationsDocument, rules: &Script)
             }
         }
         out.push(p);
+    }
+    dedupe(out)
+}
+
+/// One scan can hold several letters about the same thing (a confirmation from
+/// the company and one from the job board). The newest letter per row and kind stays.
+fn dedupe(proposals: Vec<Proposal>) -> Vec<Proposal> {
+    let mut out: Vec<Proposal> = vec![];
+    for p in proposals {
+        let same = |q: &Proposal| {
+            q.kind == p.kind && if p.number.is_some() { q.number == p.number } else { q.number.is_none() && !p.company.is_empty() && q.company.eq_ignore_ascii_case(&p.company) }
+        };
+        match out.iter_mut().find(|q| same(q)) {
+            Some(q) => {
+                let role = if p.role.is_empty() { q.role.clone() } else { p.role.clone() };
+                let keep_summary = p.role.is_empty() && !q.role.is_empty();
+                let summary = if keep_summary { q.summary.clone() } else { p.summary.clone() };
+                let confident = q.confident || p.confident;
+                *q = Proposal { role, summary, confident, ..p };
+            }
+            None => out.push(p),
+        }
     }
     out
 }
@@ -470,6 +651,75 @@ mod tests {
         assert_eq!((new.number, new.company.as_str(), new.due.as_str()), (51, "Riot Games", "2026-12-12"));
         // A second scan of the same mail changes nothing.
         assert!(analyze(&msgs[..1], &d, &rules).is_empty());
+    }
+
+    fn mail(from_name: &str, from_addr: &str, subject: &str, body: &str) -> MailMessage {
+        MailMessage { uid: 1, date: "2026-12-05".into(), from_name: from_name.into(), from_addr: from_addr.into(), subject: subject.into(), body: body.into() }
+    }
+
+    #[test]
+    fn company_and_role_come_from_subject_body_or_sender() {
+        let cases = [
+            (mail("Riot Games Recruiting", "no-reply@greenhouse.io", "Thank you for applying to Riot Games", "Hi Slava,\nThank you for applying for the Senior Gameplay Engineer position at Riot Games. We will review it."), "Riot Games", "Senior Gameplay Engineer"),
+            (mail("LinkedIn", "jobs-noreply@linkedin.com", "Slava, your application was sent to Second Dinner", "Your application was sent to Second Dinner\nGameplay Engineer\nRemote"), "Second Dinner", ""),
+            (mail("Indeed Apply", "indeedapply@indeed.com", "Indeed Application: Unity Developer", "The following items were sent to Focus Cloud Group. Good luck!"), "", "Unity Developer"),
+            (mail("Acme via Greenhouse", "no-reply@greenhouse.io", "We received your application", "Thanks for your interest in the Tools Engineer role at Acme, Inc. Our team will be in touch."), "Acme", "Tools Engineer"),
+            (mail("Nex Hiring Team", "jobs@nex.example", "Application received", "We got it."), "Nex", ""),
+        ];
+        for (m, company, role) in cases {
+            assert_eq!(guess_company_role(&m), (company.to_string(), role.to_string()), "{}", m.subject);
+        }
+    }
+
+    #[test]
+    fn sender_domain_picks_the_row_and_platforms_do_not() {
+        assert_eq!(sender_org("jobs@mail.riotgames.com").as_deref(), Some("riotgames"));
+        assert_eq!(sender_org("hr@studio.co.uk").as_deref(), Some("studio"));
+        assert_eq!(sender_org("no-reply@us.greenhouse-mail.io"), None);
+        assert_eq!(sender_org("someone@gmail.com"), None);
+        let d = doc();
+        // Neither the sender name nor the subject names the company; the domain does.
+        let m = mail("Talent Team", "recruiting@seconddinner.com", "An update on your candidacy", "Unfortunately we will not be moving forward.");
+        assert_eq!(match_row(&m, &d.rows).map(|r| r.number), Some(50));
+    }
+
+    #[test]
+    fn body_is_cleaned() {
+        let raw = "Hi Slava,\u{200b}\n\n\n\nWe\u{00a0}would   like to talk.\nhttps://tracking.example/abc123\n\nOn Mon, Dec 1, 2026 at 9:00 AM Slava <a@b.c> wrote:\n> Unfortunately I am busy.\n";
+        assert_eq!(clean_body(raw), "Hi Slava,\n\nWe would like to talk.");
+    }
+
+    #[test]
+    fn rules_ignore_noise_and_read_context() {
+        let rules = Script::load(std::path::Path::new("/nonexistent"), "mail_rules.rn", MAIL_RULES);
+        let kind = |subject: &str, body: &str| rules.classify("a@b.c", subject, body).unwrap();
+        assert_eq!(kind("12 new jobs for you", "Unfortunately some listings expired. Thank you for applying through us."), "");
+        assert_eq!(kind("Weekly newsletter", "Unfortunately our event is sold out."), "");
+        assert_eq!(kind("Interview availability", "Unfortunately Tuesday is taken. Could we schedule a call on Wednesday about the role?"), "interview");
+        assert_eq!(kind("Your application", "Thank you for your interest. Unfortunately, we have decided to pursue other candidates."), "rejected");
+        assert_eq!(kind("Update", "After careful consideration, we will not be moving forward with your application at this time."), "rejected");
+        assert_eq!(kind("Next steps", "Please complete the assessment on HackerRank within five days."), "assessment");
+        assert_eq!(kind("Offer", "We are pleased to offer you the position."), "offer");
+    }
+
+    #[test]
+    fn two_letters_about_one_application_make_one_proposal() {
+        let rules = Script::load(std::path::Path::new("/nonexistent"), "mail_rules.rn", MAIL_RULES);
+        let msgs = vec![
+            msg(1, "LinkedIn", "Slava, your application was sent to Riot Games", "Your application was sent to Riot Games"),
+            msg(2, "Riot Games Recruiting", "Thank you for applying to Riot Games", "Thank you for applying for the Gameplay Engineer position at Riot Games."),
+        ];
+        let ps = analyze(&msgs, &doc(), &rules);
+        assert_eq!(ps.len(), 1, "{ps:#?}");
+        assert_eq!((ps[0].company.as_str(), ps[0].role.as_str(), ps[0].confident), ("Riot Games", "Gameplay Engineer", true));
+    }
+
+    #[test]
+    fn login_error_explains_the_usual_causes() {
+        let m = MailSettings { user: "contact@vchudaev.dev".into(), host: "imap.gmail.com".into(), ..Default::default() };
+        let hint = login_hint("[AUTHENTICATIONFAILED] Invalid credentials (Failure)", &m);
+        assert!(hint.contains("alias") && hint.contains("app password") && hint.contains("IMAP access"), "{hint}");
+        assert_eq!(login_hint("connection reset", &m), "IMAP login: connection reset");
     }
 
     #[test]

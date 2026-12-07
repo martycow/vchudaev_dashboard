@@ -102,19 +102,33 @@ pub fn regenerate_resumes(store: &Store) -> Result<String, String> {
     regenerate(&store.settings, &store.resume_files())
 }
 
-pub fn regenerate(settings: &crate::model::Settings, files: &[String]) -> Result<String, String> {
-    let dir = crate::model::settings::expand(&settings.resume_gen_dir);
-    let generator = dir.join("generate.mjs");
-    if !generator.exists() {
-        return Err(format!("{} not found. Set the resume-gen folder in Settings → General.", generator.display()));
+/// Where the resume-gen tool is: inside the app bundle, or built in the repo's Tools folder.
+fn resume_gen(settings: &crate::model::Settings) -> Result<std::path::PathBuf, String> {
+    let beside = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).and_then(|e| e.parent().map(|p| p.join("resume-gen")));
+    if let Some(p) = beside.filter(|p| p.exists()) {
+        return Ok(p);
     }
+    let tool = settings.repo_path("manager").join("Tools/resume-gen");
+    let built = tool.join("target/release/resume-gen");
+    if built.exists() {
+        return Ok(built);
+    }
+    if !tool.join("Cargo.toml").exists() {
+        return Err(format!("{} not found. Check the Dashboard repo path in Settings, General.", tool.display()));
+    }
+    let build = shell::run("cargo", &["build", "--release"], Some(&tool), None);
+    if build.ok() && built.exists() { Ok(built) } else { Err(format!("resume-gen did not build:\n{}", build.combined())) }
+}
+
+/// Makes a PDF and a DOCX next to each resume Markdown file.
+pub fn regenerate(settings: &crate::model::Settings, files: &[String]) -> Result<String, String> {
     if files.is_empty() {
         return Err("No Resume_*.md found.".into());
     }
-    let gen_path = generator.to_string_lossy().to_string();
-    let mut args = vec![gen_path.as_str()];
-    args.extend(files.iter().map(|s| s.as_str()));
-    let r = shell::run("node", &args, Some(&settings.repo_path("resume")), None);
+    let tool = resume_gen(settings)?;
+    let tool = tool.to_string_lossy().to_string();
+    let args: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
+    let r = shell::run(&tool, &args, Some(&settings.repo_path("resume")), None);
     if r.ok() { Ok(r.combined()) } else { Err(r.combined()) }
 }
 

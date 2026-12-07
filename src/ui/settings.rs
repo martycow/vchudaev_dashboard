@@ -207,7 +207,6 @@ fn general(ui: &mut Ui, state: &mut AppState) {
         field(&mut c[0], "Fact cards folder", &mut state.store.settings.facts_subpath);
         field(&mut c[1], "Applications file", &mut state.store.settings.applications_subpath);
     });
-    field(ui, "resume-gen folder (generate.mjs: Markdown to PDF and DOCX)", &mut state.store.settings.resume_gen_dir);
     ui.horizontal(|ui| {
         if ui.button("Reload cards and applications").clicked() {
             state.store.reload_cards();

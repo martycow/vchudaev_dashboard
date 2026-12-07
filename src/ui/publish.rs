@@ -182,7 +182,7 @@ fn repo_panel(ui: &mut Ui, state: &mut AppState) {
                     let settings = state.store.settings.clone();
                     let files = state.store.resume_files();
                     state.spawn(move |tx| {
-                        let r = mcp::regenerate(&settings, &files).map(|out| format!("$ node resume-gen/generate.mjs\n{out}"));
+                        let r = mcp::regenerate(&settings, &files).map(|out| format!("$ resume-gen Resume_*.md\n{out}"));
                         let _ = tx.send(Msg::Published("regen".into(), r));
                     });
                 }

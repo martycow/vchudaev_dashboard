@@ -1,0 +1,15 @@
+[package]
+name = "resume-gen"
+version = "1.0.0"
+edition = "2024"
+description = "Turns a resume in Markdown into a PDF and a DOCX file."
+publish = false
+
+# A standalone tool: it is not part of the dashboard crate.
+[workspace]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+strip = true
