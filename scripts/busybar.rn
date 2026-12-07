@@ -1,0 +1,15 @@
+// What the Busy Bar shows (Rune script). The front display is 72x16 pixels,
+// printable ASCII only. Return "TOP|BOTTOM|#RRGGBB": a short top line, a
+// scrolling bottom line and the color of the top line.
+
+pub fn headline(overdue, active, interviews, next_company, next_due, new_mail) {
+    if interviews > 0 {
+        `INTERVIEW|${interviews} in progress. Active: ${active}|#B48CFF`
+    } else if overdue > 0 {
+        `${overdue} FOLLOW-UP|Next: ${next_company} (${next_due})|#FFB020`
+    } else if new_mail > 0 {
+        `${new_mail} NEW MAIL|Applications updated. Active: ${active}|#40D0FF`
+    } else {
+        `ALL CLEAR|Active applications: ${active}|#40E080`
+    }
+}

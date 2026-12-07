@@ -1,0 +1,100 @@
+// Mail rules for the applications tracker (Rune script, https://rune-rs.github.io).
+// The app calls `classify` for every new message in the mailbox. Edit this file
+// to teach it new phrases; Settings → Scripts → Reload applies it without a rebuild.
+//
+// Return one of: "rejected", "offer", "interview", "assessment", "applied",
+// "viewed", or "" when the message is not about a job application.
+
+fn has(text, words) {
+    for w in words {
+        if text.contains(w) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn classify(from, subject, body) {
+    let s = subject.to_lowercase();
+    let b = body.to_lowercase();
+    let all = `${s}\n${b}`;
+
+    if has(all, [
+        "unfortunately",
+        "not moving forward",
+        "not be moving forward",
+        "decided not to proceed",
+        "decided to move forward with other",
+        "move forward with other candidates",
+        "pursue other candidates",
+        "other candidates whose",
+        "will not be proceeding",
+        "won't be moving forward",
+        "not selected",
+        "position has been filled",
+        "position has been closed",
+        "no longer under consideration",
+        "we regret to inform",
+    ]) {
+        return "rejected";
+    }
+
+    if has(all, ["pleased to offer", "offer letter", "extend an offer", "job offer"]) {
+        return "offer";
+    }
+
+    if has(all, [
+        "schedule an interview",
+        "schedule a call",
+        "schedule time",
+        "invite you to interview",
+        "interview invitation",
+        "phone screen",
+        "like to speak with you",
+        "set up a call",
+        "availability for a",
+        "calendly.com",
+    ]) {
+        return "interview";
+    }
+
+    if has(all, [
+        "coding challenge",
+        "take-home",
+        "take home assignment",
+        "online assessment",
+        "technical assessment",
+        "hackerrank",
+        "codesignal",
+        "codility",
+        "complete the assessment",
+    ]) {
+        return "assessment";
+    }
+
+    if has(all, [
+        "thank you for applying",
+        "thanks for applying",
+        "thank you for your application",
+        "thank you for your interest",
+        "application received",
+        "we received your application",
+        "we have received your application",
+        "your application was sent",
+        "application submitted",
+        "successfully applied",
+    ]) {
+        return "applied";
+    }
+
+    if has(all, ["your application was viewed", "viewed your application"]) {
+        return "viewed";
+    }
+
+    ""
+}
+
+// Days to wait before a follow-up is due for a fresh application.
+pub fn follow_up_days() {
+    7
+}
