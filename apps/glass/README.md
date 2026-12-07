@@ -38,7 +38,8 @@ Bundle: `scripts/build_app.sh` writes `build/vchudaev Dashboard Glass.app`.
 ## Settings
 
 The gear at the bottom of the sidebar opens Settings: colour palette (six sets and
-your own four colours), glass body, window opacity, frost, motion, soap bubbles, crisp text,
+your own four colours), typeface (SF Pro, Rounded, Compact, New York, Mono), text size
+and weight, glass body, window opacity, frost, motion, soap bubbles, crisp text,
 appearance, and the AI that Compose uses. The look is kept in `glass.json` in the
 app's data folder (`~/Library/Application Support/vchudaev-dashboard`, or
 `VSM_DATA_DIR`). The script reads it as `prefs` in `theme()` and `scene()`; add a

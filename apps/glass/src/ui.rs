@@ -461,7 +461,7 @@ pub fn slider(cx: &Cx, ui: &mut Ui, id: &str, title: &str, value: &mut f64, tint
 pub fn swatches(cx: &Cx, ui: &mut Ui, id: &str, options: &[(String, Vec<Color32>)], chosen: usize, tint: Color32) -> Option<usize> {
     let gap = 10.0;
     let width = ui.available_width();
-    let columns = ((width + gap) / (132.0 + gap)).floor().clamp(2.0, 4.0);
+    let columns = ((width + gap) / (112.0 + gap)).floor().clamp(2.0, 7.0);
     let each = (width - gap * (columns - 1.0)) / columns;
     let rows = (options.len() as f32 / columns).ceil();
     let (area, _) = ui.allocate_exact_size(vec2(width, rows * 78.0 + (rows - 1.0).max(0.0) * gap), Sense::hover());
@@ -552,17 +552,25 @@ pub fn style(ctx: &egui::Context, theme: &Theme) {
 }
 
 /// Loads the system fonts from the Mac (they are not ours to ship): SF, SF Rounded, SF Mono.
-pub fn fonts(ctx: &egui::Context, crisp: bool) {
+pub fn fonts(ctx: &egui::Context, face: &Value) {
     use egui::epaint::text::VariationCoords;
+    // What the script's typeface() chose: the font file, the size and weight shifts, and
+    // whether letters snap to pixels.
+    let crisp = face["crisp"] == true;
+    let scale = num(&face["scale"], 1.0).clamp(0.7, 1.5);
+    let shift = num(&face["weight"], 0.0);
+    let file = face["file"].as_str().unwrap_or("SFNS.ttf").to_string();
+    let round_file = face["round"].as_str().unwrap_or("SFNSRounded.ttf").to_string();
     let mut defs = egui::FontDefinitions::default();
     let base = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    // The system font is one variable file. Each weight is its own cut of it, at the optical
+    // A system font is one variable file. Each weight is its own cut of it, at the optical
     // size made for small text, so bold is a real bold and not a smeared regular.
-    let mut cut = |name: &str, path: &str, weight: f32, optical: f32| -> bool {
-        match std::fs::read(path) {
+    let mut cut = |name: &str, file: &str, weight: f32, optical: f32| -> bool {
+        match std::fs::read(std::path::Path::new("/System/Library/Fonts").join(file)) {
             Ok(bytes) => {
                 let mut data = egui::FontData::from_owned(bytes);
-                data.tweak.coords = VariationCoords::new([(b"wght", weight), (b"opsz", optical)]);
+                data.tweak.coords = VariationCoords::new([(b"wght", (weight + shift).clamp(100.0, 900.0)), (b"opsz", optical)]);
+                data.tweak.scale = scale;
                 // As macOS draws text: the true outlines at their true places. "Crisp" in
                 // Settings snaps the letters to whole pixels instead: sharper stems on a 1x
                 // display, at the price of uneven gaps between letters.
@@ -574,7 +582,6 @@ pub fn fonts(ctx: &egui::Context, crisp: bool) {
             Err(_) => false,
         }
     };
-    let sf = "/System/Library/Fonts/SFNS.ttf";
     let family = |name: &str, have: bool| {
         let mut list = base.clone();
         if have {
@@ -582,11 +589,12 @@ pub fn fonts(ctx: &egui::Context, crisp: bool) {
         }
         list
     };
-    let regular = family("sf", cut("sf", sf, 400.0, 17.0));
-    let semibold = family("sf-semibold", cut("sf-semibold", sf, 590.0, 17.0));
-    let bold = family("sf-bold", cut("sf-bold", sf, 700.0, 31.0));
-    let round = family("sf-rounded", cut("sf-rounded", "/System/Library/Fonts/SFNSRounded.ttf", 680.0, 28.0));
-    let mono_ = cut("sf-mono", "/System/Library/Fonts/SFNSMono.ttf", 450.0, 17.0);
+    // The weights macOS itself uses: regular 400, semibold 590, bold 700.
+    let regular = family("sf", cut("sf", &file, 400.0, 17.0));
+    let semibold = family("sf-semibold", cut("sf-semibold", &file, 590.0, 17.0));
+    let bold = family("sf-bold", cut("sf-bold", &file, 700.0, 31.0));
+    let round = family("sf-rounded", cut("sf-rounded", &round_file, 680.0, 28.0));
+    let mono_ = cut("sf-mono", "SFNSMono.ttf", 450.0, 17.0);
     defs.families.insert(FontFamily::Proportional, regular);
     defs.families.insert(FontFamily::Name(SEMIBOLD.into()), semibold);
     defs.families.insert(FontFamily::Name(BOLD.into()), bold);

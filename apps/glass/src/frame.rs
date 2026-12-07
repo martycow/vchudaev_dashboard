@@ -109,12 +109,18 @@ fn snapshot(mut commands: Commands, mut snap: ResMut<Snapshot>, mut dash: ResMut
 fn frame(mut contexts: EguiContexts, mut dash: ResMut<Dash>, mut script: ResMut<Script>, mut layer: ResMut<GlassLayer>, time: Res<Time>) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
     let dash = &mut *dash;
-    let crisp = dash.flag("prefs.crisp");
-    if !dash.fonts_ready || dash.fonts_crisp != crisp {
+    // The typeface from Settings. Fonts load again when it changes, but not in the middle
+    // of a drag on a slider.
+    let face = {
+        let prefs = dash.prefs();
+        script.0.once("typeface", &prefs.to_string(), |s| s.call("typeface", (crate::script::to_rune(prefs.clone()),)))
+    };
+    let face_key = face.to_string();
+    if !dash.fonts_ready || (dash.fonts_for != face_key && !ctx.input(|i| i.pointer.primary_down())) {
         // New fonts take effect on the next pass, so nothing is drawn in this one.
-        ui::fonts(&ctx, crisp);
+        ui::fonts(&ctx, &face);
         dash.fonts_ready = true;
-        dash.fonts_crisp = crisp;
+        dash.fonts_for = face_key;
         ctx.request_repaint();
         return Ok(());
     }

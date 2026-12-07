@@ -546,9 +546,21 @@ mod tests {
         assert_eq!(text(&tree["title"]), "Settings");
         let swatches = find(&tree, "swatches");
         assert_eq!(swatches[0]["options"].as_array().unwrap().len(), sets.len());
-        assert_eq!(find(&tree, "slider").len(), 4, "no colour sliders until Custom is chosen");
+        assert_eq!(find(&tree, "slider").len(), 6, "no colour sliders until Custom is chosen");
         let tree = s.call("screen_settings", (to_rune(data(serde_json::json!({"prefs.palette": custom, "prefs.hue.1": 0.5}))), 1320.0, 860.0)).unwrap();
-        assert_eq!(find(&tree, "slider").len(), 9);
+        assert_eq!(find(&tree, "slider").len(), 11);
+        // The typeface: the system font as macOS sets it until you change something.
+        let face = |prefs: Value| s.call("typeface", (to_rune(prefs),)).unwrap_or_else(|| panic!("{:?}", s.problem("typeface")));
+        let plain_face = face(serde_json::json!({}));
+        assert_eq!(text(&plain_face["file"]), "SFNS.ttf");
+        assert!((num(&plain_face["scale"], 0.0) - 1.0).abs() < 0.001 && num(&plain_face["weight"], 9.0) == 0.0 && plain_face["crisp"] == false);
+        let big = face(serde_json::json!({"font": 3, "text_size": 1.0, "text_weight": 1.0, "crisp": true}));
+        assert_eq!(text(&big["file"]), "NewYork.ttf");
+        assert!(num(&big["scale"], 0.0) > 1.1 && num(&big["weight"], 0.0) == 150.0 && big["crisp"] == true);
+        assert_eq!(text(&face(serde_json::json!({"font": 42}))["file"]), "SFNS.ttf");
+        for f in s.call("typefaces", ()).unwrap().as_array().unwrap() {
+            assert!(std::path::Path::new("/System/Library/Fonts").join(text(&f[1])).exists(), "{f}");
+        }
         assert_eq!(num(&plain["window"], 0.0), 1.0, "the window is solid until you ask");
         assert!(num(&look(serde_json::json!({"window": 0.3}))["window"], 1.0) < 0.7);
         let rows = find(&tree, "row");

@@ -75,7 +75,8 @@ pub struct Dash {
     /// The look preferences as they are on disk, to save them only when they change.
     prefs_saved: String,
     pub fonts_ready: bool,
-    pub fonts_crisp: bool,
+    /// The typeface the fonts were last loaded for.
+    pub fonts_for: String,
     pub tx: Sender<Msg>,
     rx: Mutex<Receiver<Msg>>,
     pub toasts: Vec<Toast>,
@@ -129,7 +130,7 @@ impl Dash {
             system_dark,
             prefs_saved: String::new(),
             fonts_ready: false,
-            fonts_crisp: false,
+            fonts_for: String::new(),
             tx,
             rx: Mutex::new(rx),
             toasts: vec![],

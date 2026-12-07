@@ -52,7 +52,8 @@ pub fn palettes() {
 }
 
 // The clouds in use: the chosen set, or your own four hues. `prefs` is what Settings holds:
-// palette (a number), hue.0 … hue.3, vivid, density, blur, motion, bubbles, crisp, window, appearance.
+// palette (a number), hue.0 … hue.3, vivid, density, blur, motion, bubbles, crisp, window, appearance,
+// font (a number), text_size, text_weight.
 fn clouds_of(prefs) {
     let all = palettes();
     let chosen = held(prefs, "palette", 0);
@@ -69,6 +70,33 @@ fn clouds_of(prefs) {
         out.push([held(prefs, `hue.${i}`, clouds[i][0]), 0.25 + 0.72 * vivid, 0.58]);
     }
     out
+}
+
+// The typefaces you can pick in Settings: [name, the file for text, the file for the mark
+// and the big numbers]. The files are the Mac's own, in /System/Library/Fonts.
+pub fn typefaces() {
+    [
+        ["SF Pro", "SFNS.ttf", "SFNSRounded.ttf"],
+        ["Rounded", "SFNSRounded.ttf", "SFNSRounded.ttf"],
+        ["Compact", "SFCompact.ttf", "SFCompactRounded.ttf"],
+        ["New York", "NewYork.ttf", "NewYork.ttf"],
+        ["Mono", "SFNSMono.ttf", "SFNSMono.ttf"],
+    ]
+}
+
+// The text of the whole window. `scale` multiplies every size, `weight` is added to the
+// weight of every cut (regular is 400, semibold 590, bold 700), `crisp` snaps letters to pixels.
+pub fn typeface(prefs) {
+    let all = typefaces();
+    let chosen = held(prefs, "font", 0);
+    let face = if chosen >= 0 && chosen < all.len() { all[chosen] } else { all[0] };
+    #{
+        file: face[1],
+        round: face[2],
+        scale: lerp(0.88, 1.18, held(prefs, "text_size", 0.4)),
+        weight: floor(lerp(-100.0, 150.0, held(prefs, "text_weight", 0.4)) / 10.0 + 0.5) * 10.0,
+        crisp: held(prefs, "crisp", false),
+    }
 }
 
 // How the glass and the colour field behind it look on one screen.
@@ -166,12 +194,13 @@ pub fn layout(section, w, h, detail) {
             out["repo.3"] = [x + half + gap, y + top + gap, half, ch - top - gap];
         }
         "settings" => {
-            let left = clamp(cw * 0.47, 380.0, 580.0);
-            let rw = cw - left - gap;
-            let top = clamp(ch * 0.56, 340.0, 390.0);
-            out["colours"] = [x, y, left, ch];
-            out["glass"] = [x + left + gap, y, rw, top];
-            out["app"] = [x + left + gap, y + top + gap, rw, ch - top - gap];
+            // Two rows of two: the app and the text on top, colours and glass below.
+            let half = (cw - gap) / 2.0;
+            let top = clamp(ch * 0.44, 290.0, 330.0);
+            out["app"] = [x, y, half, top];
+            out["text"] = [x + half + gap, y, half, top];
+            out["colours"] = [x, y + top + gap, half, ch - top - gap];
+            out["glass"] = [x + half + gap, y + top + gap, half, ch - top - gap];
         }
         "analytics" => {
             row(out, "stat", x, y, cw, 150.0, 4, gap);
@@ -1197,14 +1226,57 @@ pub fn screen_settings(data, w, h) {
         nodes: [
             #{
                 kind: "panel",
+                key: "app",
+                rect: slots["app"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "gear", text: "General", color: grey },
+                        #{ kind: "hbox", items: [text("Appearance")], right: [#{ kind: "segments", bind: "prefs.appearance", options: ["System", "Light", "Dark"], color: blue }] },
+                        space(4.0),
+                        soft("Compose writes with"),
+                        engines,
+                        space(4.0),
+                        #{ kind: "hbox", items: [text("Interface script"), caption("glass.rn, Rune")], right: [button("code", "Open script", ["script.open"])] },
+                        caption(`Kept in ${data.prefs_file}`),
+                    ],
+                }],
+            },
+            #{
+                kind: "panel",
+                key: "text",
+                rect: slots["text"],
+                items: [#{
+                    kind: "scroll",
+                    items: [
+                        #{ kind: "title", icon: "note", text: "Text", color: tone::orange() },
+                        #{ kind: "segments", bind: "prefs.font", options: typefaces().iter().map(|f| f[0]).collect::<Vec>(), color: tone::orange() },
+                        space(4.0),
+                        slider("Size", "prefs.text_size", 0.4, tone::orange()),
+                        slider("Weight", "prefs.text_weight", 0.4, tone::orange()),
+                        #{
+                            kind: "hbox",
+                            items: [text("Crisp text"), caption("snap letters to pixels")],
+                            right: [#{ kind: "toggle", bind: "prefs.crisp", color: tone::orange() }],
+                        },
+                        space(6.0),
+                        #{ kind: "well", items: [
+                            #{ kind: "heading", text: "The quick brown fox", size: 20.0 },
+                            #{ kind: "text", text: "Semibold: 2 active applications, 53 fact cards", weight: 1 },
+                            text("Regular: jumps over the lazy dog, 0123456789"),
+                            caption("Caption: Monday, December 7, 2026"),
+                        ] },
+                    ],
+                }],
+            },
+            #{
+                kind: "panel",
                 key: "colours",
                 rect: slots["colours"],
                 items: [#{
                     kind: "scroll",
                     items: [
-                        #{ kind: "title", icon: "sparkles", text: "Colour palette", color: accent_of("overview") },
-                        caption("The colour clouds behind the glass. They drift slowly around these colours."),
-                        space(4.0),
+                        #{ kind: "title", icon: "sparkles", text: "Colour palette", color: accent_of("overview"), note: "the clouds behind the glass" },
                         #{ kind: "swatches", bind: "prefs.palette", options: options, color: blue },
                         own,
                     ],
@@ -1217,18 +1289,11 @@ pub fn screen_settings(data, w, h) {
                 items: [#{
                     kind: "scroll",
                     items: [
-                        #{ kind: "title", icon: "stack", text: "Glass and text", color: tone::teal() },
+                        #{ kind: "title", icon: "stack", text: "Glass", color: tone::teal() },
                         slider("Glass body", "prefs.density", if data.dark { 0.52 } else { 0.48 }, tone::teal()),
-                        caption("More body: calmer panels and sharper text. Less: more colour shows through."),
-                        space(4.0),
-                        #{
-                            kind: "hbox",
-                            items: [text("Crisp text"), caption("snap letters to pixels; off draws them as macOS does")],
-                            right: [#{ kind: "toggle", bind: "prefs.crisp", color: tone::teal() }],
-                        },
+                        caption("More body: calmer panels, easier text. Less: more colour shows through."),
                         slider("Window opacity", "prefs.window", 1.0, tone::teal()),
                         caption("Lower it and the desktop shows through the window, blurred."),
-                        space(4.0),
                         slider("Frost", "prefs.blur", 0.45, tone::teal()),
                         slider("Motion", "prefs.motion", 0.6, tone::teal()),
                         #{
@@ -1236,24 +1301,6 @@ pub fn screen_settings(data, w, h) {
                             items: [text("Soap bubbles")],
                             right: [#{ kind: "toggle", id: "bubbles", value: held(ui, "prefs.bubbles", true), color: tone::teal(), on: ["set", "prefs.bubbles", !held(ui, "prefs.bubbles", true)] }],
                         },
-                    ],
-                }],
-            },
-            #{
-                kind: "panel",
-                key: "app",
-                rect: slots["app"],
-                items: [#{
-                    kind: "scroll",
-                    items: [
-                        #{ kind: "title", icon: "gear", text: "App", color: grey },
-                        #{ kind: "hbox", items: [text("Appearance")], right: [#{ kind: "segments", bind: "prefs.appearance", options: ["System", "Light", "Dark"], color: blue }] },
-                        space(6.0),
-                        soft("Compose writes with"),
-                        engines,
-                        space(6.0),
-                        #{ kind: "hbox", items: [text("Interface script"), caption("glass.rn, Rune")], right: [button("code", "Open script", ["script.open"])] },
-                        caption(`Kept in ${data.prefs_file}`),
                     ],
                 }],
             },

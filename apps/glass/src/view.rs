@@ -358,7 +358,12 @@ fn item(cx: &mut Cx, ui: &mut Ui, d: &mut Draw, id: Id, node: &Value) {
         }
         "well" => {
             egui::Frame::new().fill(cx.theme.well).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(text(&node["text"])).font(mono(11.5)).color(cx.theme.text)).wrap());
+                if node["items"].is_array() {
+                    ui.set_width(ui.available_width());
+                    items(cx, ui, d, id.with("well"), &node["items"]);
+                } else {
+                    ui.add(egui::Label::new(egui::RichText::new(text(&node["text"])).font(mono(11.5)).color(cx.theme.text)).wrap());
+                }
             });
         }
         "toggle" => {
