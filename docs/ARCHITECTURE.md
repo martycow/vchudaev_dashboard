@@ -30,7 +30,7 @@ flowchart LR
     claude["Claude Code / Desktop<br/>MCP client"]
     bar["Busy Bar"]
 
-    subgraph mac["Mac: ~/Documents/Career"]
+    subgraph mac["Mac: ~/Developer"]
         app["vchudaev Dashboard<br/>Rust, Bevy, egui, Rune"]
         data[("App data, not in git<br/>settings.json, dashboard.db, Keychain")]
     end

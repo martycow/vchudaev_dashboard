@@ -19,7 +19,7 @@ cd Tools/resume-gen && cargo build --release
 ```
 
 ```bash
-target/release/resume-gen ~/Documents/Career/vchudaev_resume/Software/Resume_Software_Engineer.md
+target/release/resume-gen ~/Developer/vchudaev_resume/Software/Resume_Software_Engineer.md
 ```
 
 | Option | Effect |

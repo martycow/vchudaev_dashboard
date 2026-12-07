@@ -169,9 +169,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 3,
-            journey_repo: "~/Documents/Career/vchudaev_journey".into(),
-            resume_repo: "~/Documents/Career/vchudaev_resume".into(),
-            site_repo: "~/Documents/Career/vchudaev_site".into(),
+            journey_repo: "~/Developer/vchudaev_journey".into(),
+            resume_repo: "~/Developer/vchudaev_resume".into(),
+            site_repo: "~/Developer/vchudaev_site".into(),
             manager_repo: env!("CARGO_MANIFEST_DIR").into(),
             facts_subpath: "facts".into(),
             applications_subpath: "Applications.md".into(),

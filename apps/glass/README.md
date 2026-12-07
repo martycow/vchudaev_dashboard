@@ -10,7 +10,7 @@ cd apps/glass
 CARGO_TARGET_DIR=../../target cargo run --release
 ```
 
-Bundle: `scripts/build_app.sh` writes `build/vchudaev Dashboard Glass.app`.
+Bundle: `scripts/build_app.sh` writes `build.nosync/vchudaev Dashboard Glass.app`.
 
 ## How it is built
 

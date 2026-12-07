@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds "vchudaev Dashboard Glass.app" into ./build.
+# Builds "vchudaev Dashboard Glass.app" into ./build.nosync (iCloud Drive skips folders named *.nosync, so it makes no "Glass 2.app" copies).
 # The build cache is shared with the main app (../../target), so Bevy is compiled once.
 set -eu
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(cd ../.. && pwd)/target}"
 cargo build --release
-APP="build/vchudaev Dashboard Glass.app"
+APP="build.nosync/vchudaev Dashboard Glass.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$CARGO_TARGET_DIR/release/dashboard-glass" "$APP/Contents/MacOS/dashboard-glass"
