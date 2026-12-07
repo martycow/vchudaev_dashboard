@@ -52,7 +52,7 @@ pub fn palettes() {
 }
 
 // The clouds in use: the chosen set, or your own four hues. `prefs` is what Settings holds:
-// palette (a number), hue.0 … hue.3, vivid, density, blur, motion, bubbles, crisp, appearance.
+// palette (a number), hue.0 … hue.3, vivid, density, blur, motion, bubbles, crisp, window, appearance.
 fn clouds_of(prefs) {
     let all = palettes();
     let chosen = held(prefs, "palette", 0);
@@ -89,6 +89,9 @@ pub fn theme(section, dark, prefs) {
         // Body: how much of a pane is milky glass and how much is the colour behind it.
         // More body makes text easier to read.
         density: lerp(0.18, 0.82, held(prefs, "density", if dark { 0.52 } else { 0.48 })),
+        // How solid the window is: 1.0 hides the desktop, less lets it show through, blurred
+        // by macOS. Glass panes always stay more solid than the open background.
+        window: lerp(0.40, 1.0, held(prefs, "window", 1.0)),
         panel_radius: 30.0,
         bubble_radius: 24.0,
         // How strongly a coloured bubble takes its colour.
@@ -165,7 +168,7 @@ pub fn layout(section, w, h, detail) {
         "settings" => {
             let left = clamp(cw * 0.47, 380.0, 580.0);
             let rw = cw - left - gap;
-            let top = clamp(ch * 0.50, 290.0, 330.0);
+            let top = clamp(ch * 0.56, 340.0, 390.0);
             out["colours"] = [x, y, left, ch];
             out["glass"] = [x + left + gap, y, rw, top];
             out["app"] = [x + left + gap, y + top + gap, rw, ch - top - gap];
@@ -1223,6 +1226,9 @@ pub fn screen_settings(data, w, h) {
                             items: [text("Crisp text"), caption("snap letters to pixels; off draws them as macOS does")],
                             right: [#{ kind: "toggle", bind: "prefs.crisp", color: tone::teal() }],
                         },
+                        slider("Window opacity", "prefs.window", 1.0, tone::teal()),
+                        caption("Lower it and the desktop shows through the window, blurred."),
+                        space(4.0),
                         slider("Frost", "prefs.blur", 0.45, tone::teal()),
                         slider("Motion", "prefs.motion", 0.6, tone::teal()),
                         #{

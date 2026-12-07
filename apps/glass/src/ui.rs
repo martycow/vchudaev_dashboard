@@ -62,6 +62,7 @@ impl Theme {
         }
         layer.optics = [num(&t["blur"], 22.0), num(&t["refraction"], 34.0), num(&t["rim"], 1.0), if dark { 1.0 } else { 0.0 }];
         layer.energy = num(&t["energy"], 1.0);
+        layer.window = num(&t["window"], 1.0).clamp(0.0, 1.0);
         layer.density = num(&t["density"], if dark { 0.5 } else { 0.46 }).clamp(0.0, 0.95);
         let ink = if dark { Color32::WHITE } else { Color32::from_rgb(18, 20, 32) };
         Theme {

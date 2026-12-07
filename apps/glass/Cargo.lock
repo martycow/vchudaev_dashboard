@@ -6523,6 +6523,8 @@ dependencies = [
  "bevy_egui",
  "chrono",
  "dirs",
+ "objc2 0.6.5",
+ "raw-window-handle",
  "rune",
  "rusqlite",
  "security-framework",

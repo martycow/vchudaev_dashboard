@@ -80,6 +80,9 @@ fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
     let p = in.uv * size;
     let dark = u.optics.w;
     var col = aurora(p);
+    // How solid the window is here: the open background takes the setting, glass is more solid.
+    let window = u.palette[0].a;
+    var alpha = window;
     let count = i32(u.frame.y);
 
     for (var i = 0; i < count; i++) {
@@ -95,6 +98,7 @@ fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
         if (kind > 0.5) {
             // A dim layer under a dialog.
             col = mix(col, col * mix(0.75, 0.35, dark), opacity);
+            alpha = mix(alpha, 1.0, 0.5 * opacity);
             continue;
         }
         let half = rect.zw * 0.5;
@@ -160,11 +164,16 @@ fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
         }
 
         let edge = smoothstep(0.0, -1.2, d);
-        col = mix(col, glass, edge * opacity * smoothstep(0.0, 8.0, inside));
+        let cover = edge * opacity * smoothstep(0.0, 8.0, inside);
+        col = mix(col, glass, cover);
+        // A pane keeps more of itself than the open background, so text stays easy to read.
+        // Coloured glass (a chosen pill, a button) stays nearly solid: its label is white.
+        let solid = mix(mix(window, 1.0, 0.55 + 0.35 * u.accent.a), 1.0, shape.y);
+        alpha = mix(alpha, max(alpha, solid), cover);
     }
 
     // A whisper of grain keeps large gradients from banding.
     col += (hash(dot(p, vec2(12.9898, 78.233)) + u.frame.x) - 0.5) * 0.012;
     col = clamp(col, vec3(0.0), vec3(1.0));
-    return vec4(to_linear(col), 1.0);
+    return vec4(to_linear(col), alpha);
 }

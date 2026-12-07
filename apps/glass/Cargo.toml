@@ -23,6 +23,9 @@ trash = "5"
 dirs = "6"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 toml_edit = "0.25.21"
+# The blur of what is behind the window is asked from macOS; these two reach the window.
+objc2 = "0.6"
+raw-window-handle = "0.6"
 
 [profile.dev]
 opt-level = 1

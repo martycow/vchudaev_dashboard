@@ -76,6 +76,8 @@ pub struct GlassLayer {
     pub energy: f32,
     /// How much of the glass is its own body, 0.0 (clear) to 1.0 (solid).
     pub density: f32,
+    /// How solid the window is: 1.0 hides the desktop, lower lets it show through, blurred.
+    pub window: f32,
     pub pointer: egui::Pos2,
     pub pressed: bool,
 }
@@ -103,6 +105,7 @@ impl Plugin for GlassPlugin {
         app.add_plugins(Material2dPlugin::<GlassMaterial>::default())
             .init_resource::<GlassLayer>()
             .add_systems(Startup, setup)
+            .add_systems(Update, behind_window_blur)
             .add_systems(PostUpdate, sync.after(bevy_egui::EguiPostUpdateSet::EndPass));
     }
 }
@@ -134,7 +137,8 @@ fn sync(
     d.pointer = Vec4::new(layer.pointer.x, layer.pointer.y, if layer.pressed { 1.0 } else { 0.0 }, layer.energy);
     d.accent = Vec3::from_array(layer.accent).extend(layer.density);
     for i in 0..4 {
-        d.palette[i] = Vec3::from_array(layer.palette[i]).extend(1.0);
+        // The first colour carries the window opacity in its fourth number.
+        d.palette[i] = Vec3::from_array(layer.palette[i]).extend(layer.window);
     }
     for (i, p) in layer.panes.iter().enumerate() {
         d.rects[i] = Vec4::new(p.rect.min.x, p.rect.min.y, p.rect.width(), p.rect.height());
@@ -143,3 +147,36 @@ fn sync(
         d.clip[i] = Vec4::new(p.clip.min.x, p.clip.min.y, p.clip.max.x, p.clip.max.y);
     }
 }
+
+/// Asks the macOS window server to blur what is behind the window, once. Where the shader
+/// leaves the window see-through, the desktop shows frosted, with no tint of its own: the
+/// colour comes from our glass. Terminal apps blur their windows the same way.
+#[cfg(target_os = "macos")]
+fn behind_window_blur(_main_thread: bevy::ecs::system::NonSendMarker, windows: Query<&bevy::window::RawHandleWrapper, With<bevy::window::PrimaryWindow>>, mut done: Local<bool>) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGSMainConnectionID() -> i32;
+        fn CGSSetWindowBackgroundBlurRadius(connection: i32, window: i32, radius: i32) -> i32;
+    }
+    if *done {
+        return;
+    }
+    let Ok(handle) = windows.single() else { return };
+    let raw_window_handle::RawWindowHandle::AppKit(handle) = handle.get_window_handle() else { return };
+    *done = true;
+    let view = handle.ns_view.as_ptr() as *mut AnyObject;
+    // SAFETY: this system runs on the main thread, and `view` is the window's live content view.
+    unsafe {
+        let window: *mut AnyObject = msg_send![view, window];
+        if window.is_null() {
+            return;
+        }
+        let number: isize = msg_send![window, windowNumber];
+        CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), number as i32, 36);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn behind_window_blur() {}

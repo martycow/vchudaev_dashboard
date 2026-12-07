@@ -38,11 +38,16 @@ Bundle: `scripts/build_app.sh` writes `build/vchudaev Dashboard Glass.app`.
 ## Settings
 
 The gear at the bottom of the sidebar opens Settings: colour palette (six sets and
-your own four colours), glass body, frost, motion, soap bubbles, crisp text,
+your own four colours), glass body, window opacity, frost, motion, soap bubbles, crisp text,
 appearance, and the AI that Compose uses. The look is kept in `glass.json` in the
 app's data folder (`~/Library/Application Support/vchudaev-dashboard`, or
 `VSM_DATA_DIR`). The script reads it as `prefs` in `theme()` and `scene()`; add a
 colour set in `palettes()` and it shows up in Settings.
+
+With "Window opacity" below full the window is see-through: the shader writes
+alpha, and the macOS window server blurs what is behind the window
+(`CGSSetWindowBackgroundBlurRadius`, a private call that terminal apps use too).
+Glass panes stay more solid than the open background.
 
 Text is the system font (SF) in true weights, drawn unhinted at sub-pixel places,
 as macOS draws it. "Crisp text" snaps letters to pixels instead.

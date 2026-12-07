@@ -546,9 +546,11 @@ mod tests {
         assert_eq!(text(&tree["title"]), "Settings");
         let swatches = find(&tree, "swatches");
         assert_eq!(swatches[0]["options"].as_array().unwrap().len(), sets.len());
-        assert_eq!(find(&tree, "slider").len(), 3, "no colour sliders until Custom is chosen");
+        assert_eq!(find(&tree, "slider").len(), 4, "no colour sliders until Custom is chosen");
         let tree = s.call("screen_settings", (to_rune(data(serde_json::json!({"prefs.palette": custom, "prefs.hue.1": 0.5}))), 1320.0, 860.0)).unwrap();
-        assert_eq!(find(&tree, "slider").len(), 8);
+        assert_eq!(find(&tree, "slider").len(), 9);
+        assert_eq!(num(&plain["window"], 0.0), 1.0, "the window is solid until you ask");
+        assert!(num(&look(serde_json::json!({"window": 0.3}))["window"], 1.0) < 0.7);
         let rows = find(&tree, "row");
         assert_eq!(rows.len(), 2);
         assert!(rows[1]["selected"].is_array() && rows[0]["selected"].is_null());

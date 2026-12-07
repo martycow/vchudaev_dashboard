@@ -24,12 +24,17 @@ pub fn run() {
             titlebar_transparent: true,
             titlebar_show_title: false,
             fullsize_content_view: true,
+            // The window can be see-through (Settings, "Window opacity"). macOS blurs what is
+            // behind it, see glass.rs.
+            transparent: true,
+            composite_alpha_mode: bevy::window::CompositeAlphaMode::PostMultiplied,
             ..default()
         }),
         ..default()
     }))
     .add_plugins(EguiPlugin::default())
     .add_plugins(GlassPlugin)
+    .insert_resource(ClearColor(Color::NONE))
     .insert_resource(dash)
     .insert_resource(Script(script))
     .insert_resource(bevy::winit::WinitSettings {
