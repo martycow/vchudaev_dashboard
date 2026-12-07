@@ -20,12 +20,12 @@ pub fn repo_blurb(kind: &str) -> &'static str {
         "journey" => "Private. Fact cards, applications, profile.",
         "resume" => "Public. Resumes and Showcase screenshots.",
         "site" => "Public. Astro site, built by GitHub Actions.",
-        _ => "This app, its MCP server and scripts.",
+        _ => "Public. This app, its MCP server and scripts.",
     }
 }
 
 pub fn repo_public(kind: &str) -> bool {
-    matches!(kind, "resume" | "site")
+    matches!(kind, "resume" | "site" | "manager")
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -102,6 +102,22 @@ impl Default for BusyBarSettings {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+pub struct AnalyticsSettings {
+    pub enabled: bool,
+    pub domain: String,
+    /// Cloudflare zone id; found from the domain when empty.
+    pub zone_id: String,
+    pub range_days: u32,
+}
+
+impl Default for AnalyticsSettings {
+    fn default() -> Self {
+        Self { enabled: true, domain: "vchudaev.dev".into(), zone_id: String::new(), range_days: 30 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct UpdateSettings {
     pub check_on_start: bool,
     /// Pull, rebuild and restart without asking.
@@ -138,7 +154,11 @@ pub struct Settings {
     pub mail: MailSettings,
     pub busy_bar: BusyBarSettings,
     pub update: UpdateSettings,
+    pub analytics: AnalyticsSettings,
     pub animations: bool,
+    /// Chip-tune sound effects.
+    pub sound: bool,
+    pub sound_volume: f32,
     pub accent: String,
 }
 
@@ -168,7 +188,10 @@ impl Default for Settings {
             mail: MailSettings::default(),
             busy_bar: BusyBarSettings::default(),
             update: UpdateSettings::default(),
+            analytics: AnalyticsSettings::default(),
             animations: true,
+            sound: true,
+            sound_volume: 0.5,
             accent: "aurora".into(),
         }
     }

@@ -2,7 +2,11 @@
 //! egui (bevy_egui) draws the panels on top of it.
 
 mod applications;
-mod background;
+mod analytics_view;
+mod deploy_view;
+mod icons;
+mod juice;
+pub mod scene;
 mod cards;
 mod compose;
 mod flow;
@@ -32,17 +36,19 @@ pub enum Section {
     Cards,
     Compose,
     Publish,
+    Analytics,
     Flow,
     Settings,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Overview,
         Section::Applications,
         Section::Cards,
         Section::Compose,
         Section::Publish,
+        Section::Analytics,
         Section::Flow,
         Section::Settings,
     ];
@@ -53,6 +59,7 @@ impl Section {
             Section::Cards => "Fact cards",
             Section::Compose => "Compose",
             Section::Publish => "Publish",
+            Section::Analytics => "Analytics",
             Section::Flow => "Data flow",
             Section::Settings => "Settings",
         }
@@ -64,6 +71,7 @@ impl Section {
             Section::Cards => "📇",
             Section::Compose => "✨",
             Section::Publish => "🚀",
+            Section::Analytics => "📈",
             Section::Flow => "🔀",
             Section::Settings => "⚙",
         }
@@ -75,6 +83,7 @@ impl Section {
             Section::Cards => theme::VIOLET,
             Section::Compose => theme::YELLOW,
             Section::Publish => theme::GREEN,
+            Section::Analytics => theme::ORANGE,
             Section::Flow => theme::TEAL,
             Section::Settings => theme::GRAY,
         }
@@ -97,6 +106,8 @@ pub enum Msg {
     Bar(Result<String, String>),
     Models(Result<Vec<String>, String>),
     Status(String),
+    Deploy(crate::deploy::Update),
+    Analytics(Result<crate::analytics::Report, String>),
 }
 
 pub struct Toast {
@@ -153,6 +164,16 @@ pub struct AppState {
 
     pub bar_status: String,
     pub bar_last_sync: f64,
+
+    /// The publish being followed to the live site, if any.
+    pub deploy: Option<crate::deploy::Run>,
+    pub deploy_texture: Option<egui::TextureId>,
+    pub deploy_labels: [Option<(f32, f32)>; 6],
+    pub sfx: Vec<scene::Sfx>,
+    pub juice: juice::Juice,
+    /// Set to throw confetti on the next frame.
+    pub confetti: bool,
+    pub analytics: analytics_view::AnalyticsState,
 }
 
 impl AppState {
@@ -186,6 +207,13 @@ impl AppState {
             update_log: String::new(),
             bar_status: String::new(),
             bar_last_sync: -1e9,
+            deploy: None,
+            deploy_texture: None,
+            deploy_labels: [None; 6],
+            sfx: vec![],
+            juice: Default::default(),
+            confetti: false,
+            analytics: Default::default(),
             store,
         }
     }
@@ -195,6 +223,7 @@ impl AppState {
             self.flush_drafts();
             self.section = section;
             self.section_since = self.now;
+            self.sfx.push(scene::Sfx::Select);
             if section == Section::Publish || section == Section::Flow {
                 self.refresh_repos();
             }
@@ -202,10 +231,13 @@ impl AppState {
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
+        self.sfx.push(scene::Sfx::Ok);
         self.toasts.push(Toast { text: text.into(), error: false, born: self.now });
     }
 
     pub fn error(&mut self, text: impl Into<String>) {
+        self.sfx.push(scene::Sfx::Error);
+        self.juice.shake();
         self.toasts.push(Toast { text: text.into(), error: true, born: self.now });
     }
 
@@ -435,6 +467,17 @@ impl AppState {
                 Msg::CheckDone(r) => self.check_done(r),
                 Msg::Capture(r) => self.capture_done(r),
                 Msg::Published(kind, r) => self.published(kind, r),
+                Msg::Deploy(u) => {
+                    let now = self.now;
+                    if let Some(run) = self.deploy.as_mut() {
+                        let was_over = run.finished.is_some();
+                        run.apply(u, now);
+                        if !was_over && run.success() && !run.demo {
+                            self.toast("The pipeline is done.");
+                        }
+                    }
+                }
+                Msg::Analytics(r) => self.analytics_done(r),
                 Msg::Mail(r) => self.mail_done(r),
                 Msg::Update(info) => {
                     self.update_busy = false;
@@ -498,8 +541,8 @@ pub fn run() {
     let state = AppState::new();
     let animations = state.store.settings.animations;
     let mut app = App::new();
-    app.insert_resource(ClearColor(Color::srgb_u8(8, 10, 26)))
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+    app.insert_resource(ClearColor(if std::env::var("VSM_CLEAR").is_ok() { Color::srgb_u8(200, 30, 30) } else { Color::srgb_u8(8, 10, 26) }))
+        .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
             primary_window: Some(Window {
                 title: "vchudaev Dashboard".into(),
                 resolution: bevy::window::WindowResolution::new(1380, 880),
@@ -514,8 +557,8 @@ pub fn run() {
         }))
         .add_plugins(EguiPlugin::default())
         .insert_resource(state)
-        .add_systems(Startup, (background::setup, start_jobs))
-        .add_systems(Update, background::animate)
+        .add_systems(Startup, (scene::setup, scene::setup_pipeline, scene::setup_sfx, start_jobs).chain())
+        .add_systems(Update, (scene::animate_backdrop, scene::animate_pipeline.run_if(resource_exists::<scene::Pipeline3d>), scene::play_sfx))
         .add_systems(EguiPrimaryContextPass, ui_system);
     // Draw every frame while the window has focus, rest when it does not.
     app.insert_resource(bevy::winit::WinitSettings {
@@ -551,6 +594,23 @@ fn snapshot_system(mut commands: Commands, mut snap: ResMut<Snapshot>, mut state
     const SETTLE: f32 = 2.5;
     let t = time.elapsed_secs() - 1.5;
     if t < 0.0 {
+        return;
+    }
+    if std::env::var("VSM_SNAPSHOT_DEPLOY").is_ok() {
+        // Pictures of the deploy animation, taken along the demo run.
+        if snap.frame == 0 {
+            snap.frame = 1;
+            state.go(Section::Publish);
+            state.start_deploy_demo();
+        }
+        let shots = [2.0, 5.0, 8.5, 12.0, 14.5, 17.0];
+        let n = snap.frame as usize - 1;
+        if n < shots.len() && t > shots[n] {
+            snap.frame += 1;
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("{}/deploy-{}.png", snap.dir, n + 1)));
+        } else if n >= shots.len() && t > 18.5 {
+            std::process::exit(0);
+        }
         return;
     }
     let index = (t / SETTLE) as usize;
@@ -595,13 +655,28 @@ fn ui_system(mut contexts: EguiContexts, mut state: ResMut<AppState>, time: Res<
     let ctx = contexts.ctx_mut()?.clone();
     let state = &mut *state;
     if !state.style_ready {
+        // New fonts take effect on the next pass, so nothing is drawn in this one.
         theme::setup(&ctx);
         state.style_ready = true;
+        ctx.request_repaint();
+        return Ok(());
     }
     state.now = time.elapsed_secs_f64();
     state.poll();
 
-    let screen = ctx.content_rect();
+    let dt = time.delta_secs().min(0.05);
+    let juicy = state.store.settings.animations;
+    // Every click gets a spark and a blip.
+    if let Some(at) = ctx.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten()) {
+        if juicy {
+            state.juice.sparks(at, state.section.color());
+        }
+        if state.sfx.is_empty() {
+            state.sfx.push(scene::Sfx::Click);
+        }
+    }
+    let shake = if juicy { state.juice.offset(state.now, dt) } else { egui::Vec2::ZERO };
+    let screen = ctx.content_rect().translate(shake);
     let mut root = Ui::new(ctx.clone(), "root".into(), UiBuilder::new().layer_id(LayerId::background()).max_rect(screen));
     let side_w = 236.0;
     let side = Rect::from_min_max(screen.min, pos2(screen.left() + side_w, screen.bottom())).shrink(12.0);
@@ -626,11 +701,20 @@ fn ui_system(mut contexts: EguiContexts, mut state: ResMut<AppState>, time: Res<
             Section::Cards => cards::show(ui, state),
             Section::Compose => compose::show(ui, state),
             Section::Publish => publish::show(ui, state),
+            Section::Analytics => analytics_view::show(ui, state),
             Section::Flow => flow::show(ui, state),
             Section::Settings => settings::show(ui, state),
         }
     });
+    deploy_view::show(&ctx, state);
     toasts(&ctx, state);
+    if state.confetti {
+        state.confetti = false;
+        if juicy {
+            state.juice.confetti(ctx.content_rect());
+        }
+    }
+    state.juice.paint(&ctx, dt);
     Ok(())
 }
 
@@ -682,8 +766,8 @@ fn toasts(ctx: &egui::Context, state: &mut AppState) {
                 let r = theme::glass_tinted(color).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
                     ui.set_max_width(420.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(if t.error { "⚠" } else { "✔" }).color(color).size(16.0));
-                        ui.add(egui::Label::new(RichText::new(&t.text).size(13.5)).wrap());
+                        ui.label(RichText::new(if t.error { "⚠" } else { "✔" }).color(color).size(16.5));
+                        ui.add(egui::Label::new(RichText::new(&t.text).size(11.0)).wrap());
                     });
                 });
                 if r.response.interact(egui::Sense::click()).clicked() {

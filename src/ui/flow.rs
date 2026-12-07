@@ -162,11 +162,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 let phase = (t * 0.28 + k as f32 / 3.0 + i as f32 * 0.137).fract();
                 let fade = (phase * (1.0 - phase) * 4.0).min(1.0) * strength;
                 let at = bezier(pts, phase);
-                p.circle_filled(at, 6.0, alpha(color, 0.18 * fade));
-                p.circle_filled(at, 2.8, alpha(Color32::WHITE, 0.95 * fade));
+                p.rect_filled(egui::Rect::from_center_size(at, egui::Vec2::splat(12.0)), 0.0, alpha(color, 0.18 * fade));
+                p.rect_filled(egui::Rect::from_center_size(at, egui::Vec2::splat(6.0)), 0.0, alpha(Color32::WHITE, 0.95 * fade));
                 if e.both {
                     let back = bezier(pts, 1.0 - (phase + 0.5).fract());
-                    p.circle_filled(back, 2.2, alpha(b.color, 0.9 * fade));
+                    p.rect_filled(egui::Rect::from_center_size(back, egui::Vec2::splat(4.0)), 0.0, alpha(b.color, 0.9 * fade));
                 }
             }
             labels.push((bezier(pts, if e.from == "app" { 0.64 } else if e.to == "app" { 0.36 } else { 0.5 }), e.label, color, strength));
@@ -185,18 +185,18 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             if hub {
                 theme::gradient_rect(&p, rect, 16.0, theme::VIOLET, theme::PINK);
             } else {
-                p.rect_filled(rect, 16.0, alpha(theme::mix(Color32::from_rgb(16, 18, 42), n.color, 0.16), 0.95 * dim));
-                p.rect_stroke(rect, 16.0, Stroke::new(1.2, alpha(n.color, (0.5 + 0.5 * hover) * dim)), StrokeKind::Inside);
+                p.rect_filled(rect, 0.0, alpha(theme::mix(Color32::from_rgb(16, 18, 42), n.color, 0.16), 0.95 * dim));
+                p.rect_stroke(rect, 0.0, Stroke::new(2.0, alpha(n.color, (0.5 + 0.5 * hover) * dim)), StrokeKind::Inside);
             }
             let badge = Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(34.0, 34.0));
             theme::paint_badge(&p, badge, n.icon, if hub { theme::INK } else { n.color });
-            p.text(pos2(rect.left() + 52.0, rect.center().y - 9.0), Align2::LEFT_CENTER, n.title, FontId::proportional(13.0), alpha(Color32::WHITE, dim));
+            p.text(pos2(rect.left() + 52.0, rect.center().y - 9.0), Align2::LEFT_CENTER, n.title, FontId::proportional(11.0), alpha(Color32::WHITE, dim));
             let line = live_line(state, n.id);
             p.text(
                 pos2(rect.left() + 52.0, rect.center().y + 9.0),
                 Align2::LEFT_CENTER,
                 line,
-                FontId::proportional(10.5),
+                FontId::proportional(11.0),
                 alpha(if hub { Color32::WHITE } else { theme::MUTED }, dim),
             );
             let resp = resp.on_hover_text(n.about);
@@ -216,8 +216,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         for (mid, label, color, strength) in labels {
             let galley = p.layout_no_wrap(label.to_string(), FontId::proportional(11.0), alpha(theme::TEXT, 0.4 + 0.6 * strength));
             let bg = Rect::from_center_size(mid, galley.size() + vec2(12.0, 6.0));
-            p.rect_filled(bg, 9.0, alpha(theme::INK, 0.92));
-            p.rect_stroke(bg, 9.0, Stroke::new(1.0, alpha(color, 0.35 * strength)), StrokeKind::Inside);
+            p.rect_filled(bg, 0.0, alpha(theme::INK, 0.92));
+            p.rect_stroke(bg, 0.0, Stroke::new(2.0, alpha(color, 0.35 * strength)), StrokeKind::Inside);
             p.galley(bg.min + vec2(6.0, 3.0), galley, theme::TEXT);
         }
     });

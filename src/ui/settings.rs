@@ -15,11 +15,12 @@ pub enum Tab {
     BusyBar,
     Mcp,
     Updates,
+    Analytics,
     Scripts,
 }
 
 impl Tab {
-    const ALL: [Tab; 8] = [Tab::General, Tab::Ai, Tab::Targets, Tab::Mail, Tab::BusyBar, Tab::Mcp, Tab::Updates, Tab::Scripts];
+    const ALL: [Tab; 9] = [Tab::General, Tab::Ai, Tab::Targets, Tab::Mail, Tab::BusyBar, Tab::Mcp, Tab::Analytics, Tab::Updates, Tab::Scripts];
     fn label(self) -> (&'static str, &'static str, Color32) {
         match self {
             Tab::General => ("📁", "General", theme::BLUE),
@@ -29,6 +30,7 @@ impl Tab {
             Tab::BusyBar => ("📟", "Busy Bar", theme::ORANGE),
             Tab::Mcp => ("🔌", "MCP server", theme::VIOLET),
             Tab::Updates => ("⬆", "Updates", theme::GREEN),
+            Tab::Analytics => ("📈", "Analytics", theme::ORANGE),
             Tab::Scripts => ("📜", "Rune scripts", theme::RED),
         }
     }
@@ -76,7 +78,7 @@ impl AppState {
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     page_header(ui, "Settings", "Saved as you type. Secrets live in the macOS Keychain, never in files.", |ui| {
-        ui.label(RichText::new(format!("v{} · {}", selfupdate::VERSION, selfupdate::BUILD_HASH)).monospace().size(11.5).color(theme::FAINT));
+        ui.label(RichText::new(format!("v{} · {}", selfupdate::VERSION, selfupdate::BUILD_HASH)).monospace().size(11.0).color(theme::FAINT));
     });
     let rest = ui.available_rect_before_wrap();
     let nav_w = 210.0;
@@ -92,13 +94,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || selected, 0.14);
                 let p = ui.painter();
                 if selected {
-                    p.rect_filled(rect, 11.0, alpha(color, 0.22));
-                    p.rect_filled(egui::Rect::from_min_size(rect.min + vec2(0.0, 9.0), vec2(3.5, 22.0)), 2.0, color);
+                    p.rect_filled(rect, 0.0, alpha(color, 0.22));
+                    p.rect_filled(egui::Rect::from_min_size(rect.min + vec2(0.0, 9.0), vec2(3.5, 22.0)), 0.0, color);
                 } else {
-                    p.rect_filled(rect, 11.0, alpha(Color32::WHITE, 0.05 * hover));
+                    p.rect_filled(rect, 0.0, alpha(Color32::WHITE, 0.05 * hover));
                 }
                 theme::paint_badge(p, egui::Rect::from_center_size(egui::pos2(rect.left() + 24.0 + 2.0 * hover, rect.center().y), vec2(26.0, 26.0)), icon, color);
-                p.text(egui::pos2(rect.left() + 46.0 + 2.0 * hover, rect.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(14.0), if selected { Color32::WHITE } else { theme::TEXT });
+                p.text(egui::pos2(rect.left() + 46.0 + 2.0 * hover, rect.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(11.0), if selected { Color32::WHITE } else { theme::TEXT });
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     state.settings_ui.tab = tab;
                     state.settings_ui.status.clear();
@@ -114,6 +116,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 ui.set_max_width(760.0_f32.min(ui.available_width()));
                 match state.settings_ui.tab {
                     Tab::General => general(ui, state),
+                    Tab::Analytics => analytics_tab(ui, state),
                     Tab::Ai => ai_tab(ui, state),
                     Tab::Targets => targets(ui, state),
                     Tab::Mail => mail_tab(ui, state),
@@ -128,7 +131,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 let color = if s.starts_with('⚠') { theme::ORANGE } else if s.starts_with('✔') { theme::GREEN } else { theme::MUTED };
                 theme::inset().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(s).size(12.5).color(color)).truncate());
+                    ui.add(egui::Label::new(RichText::new(s).size(11.0).color(color)).truncate());
                 });
             }
         });
@@ -139,7 +142,7 @@ fn group(ui: &mut Ui, title: &str, hint: &str) {
     ui.add_space(6.0);
     theme::heading(ui, title);
     if !hint.is_empty() {
-        ui.label(RichText::new(hint).size(12.5).color(theme::MUTED));
+        ui.label(RichText::new(hint).size(11.0).color(theme::MUTED));
     }
     ui.add_space(2.0);
 }
@@ -186,7 +189,7 @@ fn general(ui: &mut Ui, state: &mut AppState) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("●").color(theme::repo_color(kind)));
             ui.label(RichText::new(repo_label(kind)).strong());
-            ui.label(RichText::new(repo_blurb(kind)).size(11.5).color(theme::MUTED));
+            ui.label(RichText::new(repo_blurb(kind)).size(11.0).color(theme::MUTED));
         });
         let before = value.clone();
         ui.horizontal(|ui| {
@@ -217,7 +220,61 @@ fn general(ui: &mut Ui, state: &mut AppState) {
         }
     });
     group(ui, "Look", "");
-    theme::toggle(ui, &mut state.store.settings.animations, "Animations (background, flow lines, transitions). Applies in full after a restart.");
+    theme::toggle(ui, &mut state.store.settings.animations, "Animations (moving backdrop, sparks, confetti, screen shake). Applies in full after a restart.");
+    group(ui, "Sound", "Chip-tune effects, made by the app itself: clicks, section changes, deploy stages.");
+    theme::toggle(ui, &mut state.store.settings.sound, "Sound effects");
+    ui.horizontal(|ui| {
+        ui.label("Volume");
+        ui.add(egui::Slider::new(&mut state.store.settings.sound_volume, 0.0..=1.0).show_value(false));
+        if ui.button("Test").clicked() {
+            state.sfx.push(crate::ui::scene::Sfx::Fanfare);
+        }
+    });
+}
+
+fn analytics_tab(ui: &mut Ui, state: &mut AppState) {
+    group(ui, "Cloudflare", "The site is served through Cloudflare, which counts every request. The app reads those counts; the site gets no tracker and no cookies.");
+    theme::toggle(ui, &mut state.store.settings.analytics.enabled, "Load analytics when the Analytics section opens");
+    let before = state.settings_ui.stored.get(crate::analytics::TOKEN_ACCOUNT).copied();
+    secret(ui, state, crate::analytics::TOKEN_ACCOUNT, "API token (read only)", "Cloudflare API token");
+    if state.settings_ui.stored.get(crate::analytics::TOKEN_ACCOUNT).copied() != before {
+        state.analytics_token_changed();
+    }
+    ui.label(RichText::new("Create it at dash.cloudflare.com: My Profile, API Tokens, Create Token, Create Custom Token. Permissions: Zone / Zone / Read and Zone / Analytics / Read, for the zone vchudaev.dev only.").size(11.0).color(theme::MUTED));
+    ui.columns(2, |c| {
+        field(&mut c[0], "Domain", &mut state.store.settings.analytics.domain);
+        field(&mut c[1], "Zone id (found by itself when empty)", &mut state.store.settings.analytics.zone_id);
+    });
+    ui.horizontal(|ui| {
+        if state.analytics.busy {
+            theme::spinner(ui, theme::ORANGE);
+        } else if ui.button("Test the connection").clicked() {
+            state.analytics.error.clear();
+            state.analytics_token_changed();
+            state.refresh_analytics();
+        }
+        if !state.analytics.error.is_empty() {
+            ui.label(RichText::new(&state.analytics.error).color(theme::RED));
+        } else if !state.analytics.report.fetched_at.is_empty() && !state.analytics.sample {
+            theme::pill(ui, &format!("ok · {}", state.analytics.report.fetched_at), theme::GREEN);
+        }
+    });
+    group(ui, "Click counter", "Counts clicks on links and pictures of the site.");
+    let site = state.store.settings.repo_path("site");
+    let beacon = site.join("public/t.js").exists();
+    let branch = site.join(".git/refs/heads/claude/click-beacon").exists();
+    ui.horizontal(|ui| {
+        let (text, color) = if beacon {
+            ("beacon is in the site repo", theme::GREEN)
+        } else if branch {
+            ("beacon is ready on the branch claude/click-beacon, not merged yet", theme::YELLOW)
+        } else {
+            ("beacon is not in the site repo", theme::ORANGE)
+        };
+        theme::pill(ui, text, color);
+    });
+    ui.label(RichText::new("How it works: a 1 KB first-party script (public/t.js, allowed by the strict CSP) sends navigator.sendBeacon to /e/c/<label> on a click. nginx answers 204. Cloudflare counts that request, and the Analytics section reads it as a click. No third party sees anything.").size(11.0).color(theme::MUTED));
+    ui.label(RichText::new("To switch it on: merge the branch into main and push, then reload nginx on the Raspberry Pi once (deploy/nginx/portfolio.conf has a new location /e/).").size(11.0).color(theme::MUTED));
 }
 
 fn ai_tab(ui: &mut Ui, state: &mut AppState) {
@@ -234,10 +291,10 @@ fn ai_tab(ui: &mut Ui, state: &mut AppState) {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").size(16.0).color(if selected { theme::YELLOW } else { theme::FAINT }));
+                    ui.label(RichText::new("●").size(16.5).color(if selected { theme::YELLOW } else { theme::FAINT }));
                     ui.vertical(|ui| {
                         ui.label(RichText::new(name).strong());
-                        ui.label(RichText::new(note).size(12.0).color(theme::MUTED));
+                        ui.label(RichText::new(note).size(11.0).color(theme::MUTED));
                     });
                 });
             })
@@ -273,7 +330,7 @@ fn ai_tab(ui: &mut Ui, state: &mut AppState) {
             let found = shell::which("claude");
             ui.horizontal(|ui| {
                 theme::pill(ui, if found.is_some() { "claude found" } else { "claude not found" }, if found.is_some() { theme::GREEN } else { theme::RED });
-                ui.label(RichText::new(found.unwrap_or_default()).monospace().size(11.5).color(theme::MUTED));
+                ui.label(RichText::new(found.unwrap_or_default()).monospace().size(11.0).color(theme::MUTED));
             });
             field(ui, "Model (alias or id)", &mut state.store.settings.cli_model);
         }
@@ -387,8 +444,8 @@ fn mail_tab(ui: &mut Ui, state: &mut AppState) {
     secret(ui, state, keychain::IMAP, "App password", "16 letters from Google");
     theme::inset().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("vchudaev.dev mail runs on Google Workspace. Google wants an app password for IMAP:").size(12.5).color(theme::MUTED));
-        ui.label(RichText::new("1. Turn on 2-Step Verification for the account.\n2. Open myaccount.google.com/apppasswords and make a password named \"Dashboard\".\n3. Paste it above and press Save to Keychain.").size(12.5));
+        ui.label(RichText::new("vchudaev.dev mail runs on Google Workspace. Google wants an app password for IMAP:").size(11.0).color(theme::MUTED));
+        ui.label(RichText::new("1. Turn on 2-Step Verification for the account.\n2. Open myaccount.google.com/apppasswords and make a password named \"Dashboard\".\n3. Paste it above and press Save to Keychain.").size(11.0));
     });
     let m = &mut state.store.settings.mail;
     group(ui, "What to do with new mail", "");
@@ -421,14 +478,14 @@ fn mail_tab(ui: &mut Ui, state: &mut AppState) {
             Some(e) => format!("Last check failed: {e}"),
             None => format!("Last check: {} new messages, {} applied, {} waiting for review.", r.scanned, r.applied.len(), r.queued),
         };
-        ui.label(RichText::new(text).size(12.5).color(if r.error.is_some() { theme::ORANGE } else { theme::MUTED }));
+        ui.label(RichText::new(text).size(11.0).color(if r.error.is_some() { theme::ORANGE } else { theme::MUTED }));
     }
     if !state.mail_state.history.is_empty() {
         group(ui, "History", "");
         theme::inset().show(ui, |ui| {
             ui.set_width(ui.available_width());
             for line in state.mail_state.history.iter().rev().take(12) {
-                ui.label(RichText::new(line).monospace().size(11.5));
+                ui.label(RichText::new(line).monospace().size(11.0));
             }
         });
     }
@@ -449,14 +506,14 @@ fn bar_tab(ui: &mut Ui, state: &mut AppState) {
     let connection = b.connection.clone();
     match connection.as_str() {
         "usb" => {
-            ui.label(RichText::new("Plug the device in with USB. It answers at http://10.0.4.20 and needs no password.").size(12.5).color(theme::MUTED));
+            ui.label(RichText::new("Plug the device in with USB. It answers at http://10.0.4.20 and needs no password.").size(11.0).color(theme::MUTED));
         }
         "wifi" => {
             field(ui, "Device address (IP or name.local)", &mut b.host);
             secret(ui, state, keychain::BUSYBAR, "HTTP API password", "set on the device");
         }
         _ => {
-            ui.label(RichText::new("Works from anywhere. Make a token at cloud.busy.app.").size(12.5).color(theme::MUTED));
+            ui.label(RichText::new("Works from anywhere. Make a token at cloud.busy.app.").size(11.0).color(theme::MUTED));
             secret(ui, state, keychain::BUSYBAR, "Cloud API token", "token from cloud.busy.app");
         }
     }
@@ -487,7 +544,7 @@ fn bar_tab(ui: &mut Ui, state: &mut AppState) {
         }
     });
     if !state.bar_status.is_empty() {
-        ui.label(RichText::new(&state.bar_status).size(12.5).color(theme::MUTED));
+        ui.label(RichText::new(&state.bar_status).size(11.0).color(theme::MUTED));
     }
     // Preview of the 72x16 front display.
     group(ui, "Preview", "");
@@ -497,13 +554,13 @@ fn bar_tab(ui: &mut Ui, state: &mut AppState) {
     let headline = state.scripts.lock().unwrap().bar.headline(overdue.len() as i64, state.store.active().len() as i64, interviews as i64, &company, &due, state.new_mail_events as i64);
     let (rect, _) = ui.allocate_exact_size(vec2(360.0, 80.0), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 14.0, Color32::from_rgb(4, 4, 8));
-    p.rect_stroke(rect, 14.0, egui::Stroke::new(1.5, alpha(theme::ORANGE, 0.5)), egui::StrokeKind::Inside);
+    p.rect_filled(rect, 0.0, Color32::from_rgb(4, 4, 8));
+    p.rect_stroke(rect, 0.0, egui::Stroke::new(2.0, alpha(theme::ORANGE, 0.5)), egui::StrokeKind::Inside);
     match headline {
         Ok((top, bottom, color)) => {
             let c = Color32::from_hex(&color).unwrap_or(Color32::WHITE);
-            p.text(rect.center() - vec2(0.0, 15.0), egui::Align2::CENTER_CENTER, top, egui::FontId::monospace(20.0), c);
-            p.text(rect.center() + vec2(0.0, 17.0), egui::Align2::CENTER_CENTER, bottom, egui::FontId::monospace(13.0), Color32::from_rgb(200, 208, 224));
+            p.text(rect.center() - vec2(0.0, 15.0), egui::Align2::CENTER_CENTER, top, egui::FontId::monospace(22.0), c);
+            p.text(rect.center() + vec2(0.0, 17.0), egui::Align2::CENTER_CENTER, bottom, egui::FontId::monospace(11.0), Color32::from_rgb(200, 208, 224));
         }
         Err(e) => {
             p.text(rect.center(), egui::Align2::CENTER_CENTER, e, egui::FontId::monospace(11.0), theme::RED);
@@ -518,7 +575,7 @@ fn mcp_tab(ui: &mut Ui, state: &mut AppState) {
     theme::caption(ui, "Command");
     theme::inset().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(&command).monospace().size(12.0)).wrap());
+        ui.add(egui::Label::new(RichText::new(&command).monospace().size(11.0)).wrap());
     });
     ui.horizontal(|ui| {
         if ui.button("Copy").clicked() {
@@ -549,7 +606,7 @@ fn mcp_tab(ui: &mut Ui, state: &mut AppState) {
     let json = format!("\"vchudaev-dashboard\": {{ \"command\": \"{exe}\", \"args\": [\"--mcp\"] }}");
     theme::inset().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(&json).monospace().size(12.0)).wrap());
+        ui.add(egui::Label::new(RichText::new(&json).monospace().size(11.0)).wrap());
     });
     if ui.button("Copy").clicked() {
         ui.ctx().copy_text(json);
@@ -562,7 +619,7 @@ fn mcp_tab(ui: &mut Ui, state: &mut AppState) {
                 ui.set_min_width(150.0);
                 ui.label(RichText::new(t["name"].as_str().unwrap_or("")).monospace().color(theme::VIOLET));
             });
-            ui.add(egui::Label::new(RichText::new(t["description"].as_str().unwrap_or("")).size(12.5).color(theme::MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(t["description"].as_str().unwrap_or("")).size(11.0).color(theme::MUTED)).wrap());
         });
     }
 }
@@ -574,8 +631,8 @@ fn updates(ui: &mut Ui, state: &mut AppState) {
     ui.add_space(4.0);
     theme::inset().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(format!("This build: v{} · commit {}", selfupdate::VERSION, selfupdate::BUILD_HASH)).monospace().size(12.0));
-        ui.label(RichText::new(format!("Repo: {}", state.store.settings.repo_path("manager").display())).monospace().size(12.0).color(theme::MUTED));
+        ui.label(RichText::new(format!("This build: v{} · commit {}", selfupdate::VERSION, selfupdate::BUILD_HASH)).monospace().size(11.0));
+        ui.label(RichText::new(format!("Repo: {}", state.store.settings.repo_path("manager").display())).monospace().size(11.0).color(theme::MUTED));
         match &state.update {
             None => {
                 ui.label(RichText::new("Not checked yet.").color(theme::MUTED));
@@ -593,7 +650,7 @@ fn updates(ui: &mut Ui, state: &mut AppState) {
                     ui.label(RichText::new("Up to date.").color(theme::GREEN));
                 }
                 if !u.log.is_empty() {
-                    ui.label(RichText::new(&u.log).monospace().size(11.5));
+                    ui.label(RichText::new(&u.log).monospace().size(11.0));
                 }
             }
         }
@@ -647,9 +704,9 @@ fn scripts(ui: &mut Ui, state: &mut AppState) {
                     }
                 });
             });
-            ui.label(RichText::new(sig).monospace().size(11.5).color(theme::MUTED));
+            ui.label(RichText::new(sig).monospace().size(11.0).color(theme::MUTED));
             if let Some(w) = warning {
-                ui.label(RichText::new(w).monospace().size(11.5).color(theme::RED));
+                ui.label(RichText::new(w).monospace().size(11.0).color(theme::RED));
             }
         });
     }

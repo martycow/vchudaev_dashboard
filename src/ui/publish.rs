@@ -1,7 +1,7 @@
 use super::theme::{self, alpha};
 use super::{AppState, Msg, page_header, pane, split};
 use crate::model::settings::{REPOS, repo_blurb, repo_label, repo_public};
-use crate::{mcp, shell};
+use crate::{deploy, mcp, shell};
 use bevy_egui::egui::{self, Color32, RichText, ScrollArea, Ui};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,9 +46,12 @@ impl AppState {
         let kind = kind.to_string();
         self.publish.busy = Some(kind.clone());
         self.publish.confirm = None;
+        // The whole trip, from the commit to the live site, is followed and shown in 3D.
+        self.deploy = Some(deploy::Run::new(&kind, false, self.now));
+        let job = deploy::Job { kind: kind.clone(), repo: path, site_repo: self.store.settings.repo_path("site"), files, message, push };
         self.spawn(move |tx| {
-            let r = shell::publish(&path, &files, &message, push);
-            let _ = tx.send(Msg::Published(kind, r));
+            let tx2 = tx.clone();
+            deploy::run(job, &|u| drop(tx.send(Msg::Deploy(u))), &|r| drop(tx2.send(Msg::Published(kind.clone(), r))));
         });
     }
 
@@ -60,6 +63,7 @@ impl AppState {
                 if kind != "regen" {
                     self.publish.messages.remove(&kind);
                     self.toast(format!("{} is published.", repo_label(&kind)));
+                    self.confetti = true;
                 } else {
                     self.toast("PDF and DOCX are rebuilt.");
                 }
@@ -79,6 +83,20 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
             theme::spinner(ui, theme::GREEN);
         } else if ui.button("Refresh").clicked() {
             state.refresh_repos();
+        }
+        match state.deploy.as_mut() {
+            Some(run) if !run.open => {
+                let label = if run.finished.is_some() { "Show last pipeline" } else { "Show pipeline (running)" };
+                if theme::cta(ui, label, theme::VIOLET, theme::PINK).clicked() {
+                    run.open = true;
+                }
+            }
+            None => {
+                if ui.button("Preview the deploy animation").on_hover_text("A dry run with made-up timings. Nothing is committed or pushed.").clicked() {
+                    state.start_deploy_demo();
+                }
+            }
+            _ => {}
         }
     });
     if state.publish.open.is_empty() {
@@ -103,10 +121,10 @@ fn repo_list(ui: &mut Ui, state: &mut AppState) {
                     theme::icon_badge(ui, match kind { "journey" => "📇", "resume" => "📄", "site" => "🌐", _ => "📦" }, color, 34.0);
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(repo_label(kind)).size(15.5).strong());
+                            ui.label(RichText::new(repo_label(kind)).size(16.5).strong());
                             theme::pill(ui, if repo_public(kind) { "public" } else { "private" }, if repo_public(kind) { theme::ORANGE } else { theme::GRAY });
                         });
-                        ui.label(RichText::new(repo_blurb(kind)).size(11.5).color(theme::MUTED));
+                        ui.label(RichText::new(repo_blurb(kind)).size(11.0).color(theme::MUTED));
                     });
                 });
                 ui.horizontal_wrapped(|ui| match &status {
@@ -179,7 +197,7 @@ fn repo_panel(ui: &mut Ui, state: &mut AppState) {
                 }
             });
         });
-        ui.label(RichText::new(&s.last_commit).size(11.5).color(theme::FAINT));
+        ui.label(RichText::new(&s.last_commit).size(11.0).color(theme::FAINT));
 
         let log_h = if state.publish.log.is_empty() { 0.0 } else { 150.0 };
         let list_h = (ui.available_height() - 150.0 - log_h).max(90.0);
@@ -189,7 +207,7 @@ fn repo_panel(ui: &mut Ui, state: &mut AppState) {
                 if s.changed.is_empty() {
                     ui.add_space(16.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("✔").size(30.0).color(theme::GREEN));
+                        ui.label(RichText::new("✔").size(33.0).color(theme::GREEN));
                         ui.label(RichText::new("Nothing to commit.").color(theme::MUTED));
                     });
                 }
@@ -254,7 +272,7 @@ fn repo_panel(ui: &mut Ui, state: &mut AppState) {
                     state.start_publish(&kind, false);
                 }
                 if !can_push {
-                    ui.label(RichText::new("No remote: commits stay on this Mac.").size(12.0).color(theme::MUTED));
+                    ui.label(RichText::new("No remote: commits stay on this Mac.").size(11.0).color(theme::MUTED));
                 }
             }
         });
@@ -278,7 +296,7 @@ fn repo_panel(ui: &mut Ui, state: &mut AppState) {
                         } else {
                             alpha(Color32::WHITE, 0.8)
                         };
-                        ui.label(RichText::new(line).monospace().size(11.5).color(c));
+                        ui.label(RichText::new(line).monospace().size(11.0).color(c));
                     }
                 });
             });

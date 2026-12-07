@@ -164,12 +164,12 @@ fn controls(ui: &mut Ui, state: &mut AppState) {
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), egui::Sense::click());
                 let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
                 let p = ui.painter();
-                p.rect_filled(rect, 11.0, if selected { alpha(color, 0.22) } else { alpha(Color32::WHITE, 0.03 + 0.05 * hover) });
+                p.rect_filled(rect, 0.0, if selected { alpha(color, 0.22) } else { alpha(Color32::WHITE, 0.03 + 0.05 * hover) });
                 if selected {
-                    p.rect_stroke(rect, 11.0, egui::Stroke::new(1.2, alpha(color, 0.85)), egui::StrokeKind::Inside);
+                    p.rect_stroke(rect, 0.0, egui::Stroke::new(2.0, alpha(color, 0.85)), egui::StrokeKind::Inside);
                 }
-                p.circle_filled(egui::pos2(rect.left() + 16.0, rect.center().y), 4.5, color);
-                p.text(egui::pos2(rect.left() + 30.0, rect.center().y), egui::Align2::LEFT_CENTER, &t.name, egui::FontId::proportional(13.5), Color32::WHITE);
+                p.rect_filled(egui::Rect::from_center_size(egui::pos2(rect.left() + 16.0, rect.center().y), egui::Vec2::splat(8.0)), 0.0, color);
+                p.text(egui::pos2(rect.left() + 30.0, rect.center().y), egui::Align2::LEFT_CENTER, &t.name, egui::FontId::proportional(11.0), Color32::WHITE);
                 p.text(egui::pos2(rect.right() - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, repo_label(&t.repo), egui::FontId::proportional(11.0), color);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     pick = Some(t.id.clone());
@@ -195,10 +195,10 @@ fn controls(ui: &mut Ui, state: &mut AppState) {
             );
             theme::toggle(ui, &mut state.compose.include_private, "Let the AI read private cards");
             if state.compose.include_private {
-                ui.label(RichText::new("Private cards serve as background only. Use this for files that stay in the private repo.").size(12.0).color(theme::ORANGE));
+                ui.label(RichText::new("Private cards serve as background only. Use this for files that stay in the private repo.").size(11.0).color(theme::ORANGE));
             }
             let n = state.store.cards_for_prompt(state.compose.include_private).len();
-            ui.label(RichText::new(format!("{n} cards go into the prompt.")).size(12.0).color(theme::MUTED));
+            ui.label(RichText::new(format!("{n} cards go into the prompt.")).size(11.0).color(theme::MUTED));
             ui.add_space(6.0);
             if state.compose.busy {
                 ui.horizontal(|ui| {
@@ -252,7 +252,7 @@ fn result(ui: &mut Ui, state: &mut AppState) {
                 });
                 if !ok {
                     ScrollArea::vertical().id_salt("check").max_height(130.0).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(&check).size(12.5)).wrap());
+                        ui.add(egui::Label::new(RichText::new(&check).size(11.0)).wrap());
                     });
                 }
             });

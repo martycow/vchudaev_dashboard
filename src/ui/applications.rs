@@ -145,29 +145,29 @@ fn list(ui: &mut Ui, state: &mut AppState, today: &str) {
                 let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
                 let p = ui.painter();
                 let fill = if selected { alpha(color, 0.20) } else { alpha(Color32::WHITE, 0.03 + 0.05 * hover) };
-                p.rect_filled(rect, 12.0, fill);
+                p.rect_filled(rect, 0.0, fill);
                 if selected {
-                    p.rect_stroke(rect, 12.0, Stroke::new(1.2, alpha(color, 0.8)), StrokeKind::Inside);
+                    p.rect_stroke(rect, 0.0, Stroke::new(2.0, alpha(color, 0.8)), StrokeKind::Inside);
                 }
                 let stripe = egui::Rect::from_min_size(rect.left_top() + vec2(6.0, 12.0), vec2(4.0, rect.height() - 24.0));
-                p.rect_filled(stripe, 2.0, color);
+                p.rect_filled(stripe, 0.0, color);
                 let x = rect.left() + 20.0;
-                p.text(egui::pos2(x, rect.top() + 19.0), egui::Align2::LEFT_CENTER, format!("{}", if r.company.is_empty() { "(no company)" } else { &r.company }), egui::FontId::proportional(14.5), Color32::WHITE);
+                p.text(egui::pos2(x, rect.top() + 19.0), egui::Align2::LEFT_CENTER, format!("{}", if r.company.is_empty() { "(no company)" } else { &r.company }), egui::FontId::proportional(16.5), Color32::WHITE);
                 let sub = [r.role.as_str(), r.applied.as_str()].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
                 // Cut the line so it never runs under the text on the right.
                 let room = rect.width() - 20.0 - 150.0;
-                let mut sub_galley = p.layout_no_wrap(sub.clone(), egui::FontId::proportional(12.0), theme::MUTED);
+                let mut sub_galley = p.layout_no_wrap(sub.clone(), egui::FontId::proportional(11.0), theme::MUTED);
                 let mut keep = sub.chars().count();
                 while sub_galley.size().x > room && keep > 4 {
                     keep -= 3;
-                    sub_galley = p.layout_no_wrap(format!("{}…", sub.chars().take(keep).collect::<String>().trim_end()), egui::FontId::proportional(12.0), theme::MUTED);
+                    sub_galley = p.layout_no_wrap(format!("{}…", sub.chars().take(keep).collect::<String>().trim_end()), egui::FontId::proportional(11.0), theme::MUTED);
                 }
                 p.galley(egui::pos2(x, rect.top() + 40.0 - sub_galley.size().y / 2.0), sub_galley, theme::MUTED);
-                p.text(egui::pos2(rect.right() - 12.0, rect.top() + 19.0), egui::Align2::RIGHT_CENTER, format!("{} {}", stage_icon(&r.stage), stage_label(&r.stage)), egui::FontId::proportional(12.0), color);
+                p.text(egui::pos2(rect.right() - 12.0, rect.top() + 19.0), egui::Align2::RIGHT_CENTER, format!("{} {}", stage_icon(&r.stage), stage_label(&r.stage)), egui::FontId::proportional(11.0), color);
                 if r.is_overdue(today) {
-                    p.text(egui::pos2(rect.right() - 12.0, rect.top() + 40.0), egui::Align2::RIGHT_CENTER, format!("⏰ due {}", r.due), egui::FontId::proportional(11.5), theme::ORANGE);
+                    p.text(egui::pos2(rect.right() - 12.0, rect.top() + 40.0), egui::Align2::RIGHT_CENTER, format!("⏰ due {}", r.due), egui::FontId::proportional(11.0), theme::ORANGE);
                 } else {
-                    p.text(egui::pos2(rect.right() - 12.0, rect.top() + 40.0), egui::Align2::RIGHT_CENTER, format!("#{}", r.number), egui::FontId::proportional(11.5), theme::FAINT);
+                    p.text(egui::pos2(rect.right() - 12.0, rect.top() + 40.0), egui::Align2::RIGHT_CENTER, format!("#{}", r.number), egui::FontId::proportional(11.0), theme::FAINT);
                 }
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     select = Some(r.number);
@@ -192,8 +192,8 @@ fn editor(ui: &mut Ui, state: &mut AppState, today: &str) {
             ui.set_min_height(ui.available_height());
             ui.add_space(80.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("✉").size(46.0));
-                ui.label(RichText::new("Pick an application").size(18.0).strong());
+                ui.label(RichText::new("✉").size(44.0));
+                ui.label(RichText::new("Pick an application").size(16.5).strong());
                 ui.label(RichText::new("Stage, next step, due date and notes are edited here.").color(theme::MUTED));
             });
         });
@@ -209,8 +209,8 @@ fn editor(ui: &mut Ui, state: &mut AppState, today: &str) {
             ui.horizontal(|ui| {
                 theme::icon_badge(ui, stage_icon(&d.stage), color, 40.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(if d.company.is_empty() { "New application" } else { &d.company }).size(20.0).strong());
-                    ui.label(RichText::new(format!("#{}", d.number)).color(theme::MUTED).size(12.0));
+                    ui.label(RichText::new(if d.company.is_empty() { "New application" } else { &d.company }).size(22.0).strong());
+                    ui.label(RichText::new(format!("#{}", d.number)).color(theme::MUTED).size(11.0));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if d.is_overdue(today) {
@@ -241,7 +241,7 @@ fn editor(ui: &mut Ui, state: &mut AppState, today: &str) {
                 field(&mut c[1], "Due (YYYY-MM-DD)", &mut d.due);
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Set due:").size(12.0).color(theme::MUTED));
+                ui.label(RichText::new("Set due:").size(11.0).color(theme::MUTED));
                 for (label, days) in [("today", 0), ("+3 days", 3), ("+7 days", 7), ("+14 days", 14)] {
                     if ui.small_button(label).clicked() {
                         d.due = date_in(days);
@@ -272,7 +272,7 @@ fn editor(ui: &mut Ui, state: &mut AppState, today: &str) {
                 });
             });
             let saved = state.apps.dirty_since.is_none();
-            ui.label(RichText::new(if saved { "Saved to Applications.md" } else { "Saving…" }).size(11.5).color(theme::FAINT));
+            ui.label(RichText::new(if saved { "Saved to Applications.md" } else { "Saving…" }).size(11.0).color(theme::FAINT));
         });
     });
     if d != before {

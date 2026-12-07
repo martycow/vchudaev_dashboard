@@ -2,7 +2,7 @@
 category: tech
 owner: marty
 created_at: 2026-12-06
-last_verified: 2026-12-06
+last_verified: 2026-12-07
 source_of_truth: how vchudaev Dashboard is built, where it keeps data and how to run it
 guard: none
 ---
@@ -34,6 +34,8 @@ Other modes of the same binary:
 | `dashboard --mcp` | MCP server over stdio (12 tools) |
 | `dashboard --version` | Version and build commit |
 | `VSM_SNAPSHOT=<dir> dashboard` | Saves a PNG of each section, then quits |
+| `VSM_SNAPSHOT=<dir> VSM_SNAPSHOT_DEPLOY=1 dashboard` | Saves pictures of the deploy animation (demo run) |
+| `VSM_ANALYTICS_SAMPLE=1 dashboard` | Opens Analytics with sample numbers |
 
 ## Sections
 
@@ -43,9 +45,50 @@ Other modes of the same binary:
 | Applications | `vchudaev_journey/Applications.md` as a list with an editor. Edits save by themselves |
 | Fact cards | `.md` cards in `vchudaev_journey/facts`. Capture turns free notes into cards with AI |
 | Compose | The AI writes one target file from the cards. Diff, fact check, save |
-| Publish | Commit and push per repo. Public repos ask before a push |
+| Publish | Commit and push per repo. Public repos ask before a push. Each publish opens the deploy pipeline |
+| Analytics | Visits, page views, top pages, referrers, countries and clicks on vchudaev.dev |
 | Data flow | Animated diagram of the repos and how data moves between them |
-| Settings | Paths, AI engine, targets, mail, Busy Bar, MCP, updates, scripts |
+| Settings | Paths, look and sound, AI engine, targets, mail, Busy Bar, MCP, analytics, updates, scripts |
+
+## Look
+
+The UI uses a 16-bit console style. All of it is original work.
+
+- Fonts: Departure Mono (text), Silkscreen (headings), Pixelify Sans. All three use the SIL Open Font License. The font files and licenses are in `assets/fonts`.
+- Icons: 45 bitmaps of 10 x 10 pixels in `src/ui/icons.rs`.
+- Backdrop: Bevy paints a low-resolution scene on the CPU 12 times a second (`src/ui/scene.rs`).
+- Feedback: sparks on each click, confetti after a publish, a screen shake on an error.
+- Sound: square-wave effects that the app makes itself. Settings, General has the switch and the volume.
+
+## Deploy pipeline
+
+A publish opens a window with a 3D scene. The scene shows six stations. A package moves from one station to the next when the real stage is done.
+
+| Stage | Where | How the app knows that it is done |
+|---|---|---|
+| Commit | This Mac | `git commit` exits with 0 |
+| Push | GitHub | `git push origin HEAD` exits with 0 |
+| Build | GitHub Actions | `gh run list` shows the run for the pushed commit as completed |
+| Deploy branch | `deploy` branch | `git ls-remote origin deploy` returns a new commit |
+| Pull | Raspberry Pi | The home page of vchudaev.dev changes (the Pi timer runs every 5 minutes) |
+| Live | vchudaev.dev | The page answers with HTTP 200 |
+
+Only `vchudaev_site` and `vchudaev_resume` deploy the site. For the other repos the stages after Push are skipped.
+Bevy renders the scene into a 480 x 270 texture, and the window shows this texture.
+The button "Preview the deploy animation" on the Publish screen starts a demo run. The demo run does not commit or push.
+
+## Analytics
+
+The site has no tracker and sets no cookies. Cloudflare serves the site and counts each request. The app reads these counts from the Cloudflare GraphQL Analytics API (dataset `httpRequestsAdaptiveGroups`).
+
+1. Create an API token in the Cloudflare dashboard: My Profile, API Tokens, Create Token, Create Custom Token.
+2. Give the token two permissions for the zone `vchudaev.dev`: Zone / Zone / Read and Zone / Analytics / Read.
+3. Paste the token in Settings, Analytics. The app keeps the token in the macOS Keychain.
+
+Cloudflare keeps the data for approximately one month. The app saves the daily totals in `analytics.json` in the data folder, so the history grows on this Mac.
+A page view is an HTML answer with status 200. Bots that Cloudflare does not block are in the counts.
+
+Clicks: `public/t.js` in `vchudaev_site` sends `navigator.sendBeacon` to `/e/c/<label>` when a visitor clicks a link or a picture. nginx answers 204. Cloudflare counts the request, and the app shows it as a click. The script obeys Do Not Track.
 
 ## Data
 
@@ -95,9 +138,13 @@ Tools: `list_cards`, `get_card`, `upsert_card`, `delete_card`, `list_application
 | `src/mail.rs` | IMAP fetch, matching, proposals |
 | `src/busybar.rs` | Busy Bar HTTP client |
 | `src/selfupdate.rs` | Update check and install |
+| `src/deploy.rs` | Follows a publish from the commit to the live site |
+| `src/analytics.rs` | Cloudflare analytics client and local history |
 | `src/mcp.rs` | MCP server |
 | `src/scripting.rs` | Rune runtime |
 | `src/ui` | Bevy app and egui sections |
+| `src/ui/theme.rs`, `icons.rs`, `juice.rs` | Pixel style, icons, particles |
+| `src/ui/scene.rs` | Backdrop, 3D deploy scene, sound |
 | `scripts/*.rn` | Rune scripts |
 
 PDF and DOCX for resumes come from `resume-gen/generate.mjs` of the old app (path in Settings, General).

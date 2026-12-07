@@ -37,7 +37,7 @@ fn hero(ui: &mut Ui, state: &mut AppState) {
         12..=17 => "Good afternoon, Slava",
         _ => "Good evening, Slava",
     };
-    p.text(rect.left_top() + vec2(24.0, 22.0), Align2::LEFT_TOP, greeting, FontId::proportional(28.0), Color32::WHITE);
+    p.text(rect.left_top() + vec2(24.0, 22.0), Align2::LEFT_TOP, greeting, FontId::proportional(22.0), Color32::WHITE);
     let overdue = state.store.overdue().len();
     let pending = state.mail_state.pending.len();
     let line = if overdue + pending == 0 {
@@ -52,12 +52,12 @@ fn hero(ui: &mut Ui, state: &mut AppState) {
         }
         format!("Today: {}.", parts.join(" and "))
     };
-    p.text(rect.left_top() + vec2(24.0, 62.0), Align2::LEFT_TOP, line, FontId::proportional(14.5), alpha(Color32::WHITE, 0.92));
+    p.text(rect.left_top() + vec2(24.0, 62.0), Align2::LEFT_TOP, line, FontId::proportional(16.5), alpha(Color32::WHITE, 0.92));
     p.text(
         rect.right_bottom() + vec2(-22.0, -16.0),
         Align2::RIGHT_BOTTOM,
         chrono::Local::now().format("%A, %B %-d").to_string(),
-        FontId::proportional(13.0),
+        FontId::proportional(11.0),
         alpha(Color32::WHITE, 0.85),
     );
 }
@@ -80,14 +80,13 @@ fn tiles(ui: &mut Ui, state: &mut AppState) {
         let r = r.translate(vec2(0.0, -3.0 * hover));
         let p = ui.painter();
         theme::glow(p, r, 18.0, color, 0.5 + 1.5 * hover);
-        p.rect_filled(r, 18.0, alpha(theme::mix(Color32::from_rgb(16, 18, 42), color, 0.14 + 0.08 * hover), 0.86));
-        p.rect_stroke(r, 18.0, egui::Stroke::new(1.0, alpha(color, 0.35 + 0.4 * hover)), egui::StrokeKind::Inside);
+        p.add(egui::Shape::Vec(theme::glass_tinted(color).paint(r)));
         let badge = Rect::from_min_size(r.right_top() + vec2(-52.0, 14.0), vec2(38.0, 38.0));
         theme::paint_badge(p, badge, icon, color);
         // Numbers count up when the window opens.
         let shown = ui.ctx().animate_value_with_time(resp.id.with("n"), value as f32, 0.9).round() as usize;
-        p.text(r.left_top() + vec2(18.0, 12.0), Align2::LEFT_TOP, shown.to_string(), FontId::proportional(38.0), Color32::WHITE);
-        p.text(r.left_bottom() + vec2(18.0, -14.0), Align2::LEFT_BOTTOM, label, FontId::proportional(13.0), theme::MUTED);
+        p.text(r.left_top() + vec2(18.0, 12.0), Align2::LEFT_TOP, shown.to_string(), FontId::proportional(33.0), Color32::WHITE);
+        p.text(r.left_bottom() + vec2(18.0, -14.0), Align2::LEFT_BOTTOM, label, FontId::proportional(11.0), theme::MUTED);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             go = Some((target, i));
         }
@@ -110,7 +109,7 @@ fn pipeline(ui: &mut Ui, state: &mut AppState) {
         });
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
         let grow = theme::ease_out((state.now - state.section_since) as f32 / 0.9);
-        ui.painter().rect_filled(rect, 8.0, alpha(Color32::WHITE, 0.06));
+        ui.painter().rect_filled(rect, 0.0, alpha(Color32::WHITE, 0.06));
         if total > 0 {
             let mut x = rect.left();
             for (stage, n) in &stats {
@@ -158,7 +157,7 @@ fn attention(ui: &mut Ui, state: &mut AppState) {
                         theme::icon_badge(ui, "✉", theme::TEAL, 30.0);
                         ui.vertical(|ui| {
                             ui.label(RichText::new(&p.summary).strong());
-                            ui.label(RichText::new(format!("{} · {} · “{}”", p.date, p.from, p.subject)).size(12.0).color(theme::MUTED));
+                            ui.label(RichText::new(format!("{} · {} · “{}”", p.date, p.from, p.subject)).size(11.0).color(theme::MUTED));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("Dismiss").clicked() {
@@ -187,7 +186,7 @@ fn attention(ui: &mut Ui, state: &mut AppState) {
                                 ui.set_max_width((ui.available_width() - 96.0).max(120.0));
                                 ui.add(egui::Label::new(RichText::new(format!("{} · {}", r.company, r.role)).strong()).truncate());
                                 let when = if days == 0 { "due today".to_string() } else { format!("{days} days overdue") };
-                                ui.label(RichText::new(format!("{} · {}", if r.next_step.is_empty() { "follow-up" } else { &r.next_step }, when)).size(12.0).color(theme::MUTED));
+                                ui.label(RichText::new(format!("{} · {}", if r.next_step.is_empty() { "follow-up" } else { &r.next_step }, when)).size(11.0).color(theme::MUTED));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 theme::pill(ui, &stage_label(&r.stage), theme::stage_color(&r.stage));
@@ -204,8 +203,8 @@ fn attention(ui: &mut Ui, state: &mut AppState) {
             if proposals.is_empty() && overdue.is_empty() {
                 ui.add_space(30.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("⭐").size(42.0));
-                    ui.label(RichText::new("All clear").size(18.0).strong());
+                    ui.label(RichText::new("⭐").size(44.0));
+                    ui.label(RichText::new("All clear").size(16.5).strong());
                     ui.label(RichText::new("No follow-ups are due and the mailbox has nothing new.").color(theme::MUTED));
                 });
             }
@@ -241,7 +240,7 @@ fn side(ui: &mut Ui, state: &mut AppState) {
             let status = state.repos.iter().find(|r| r.kind == kind);
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
-                ui.painter().circle_filled(rect.center(), 4.5, color);
+                ui.painter().rect_filled(egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(8.0)), 0.0, color);
                 ui.label(RichText::new(repo_label(kind)).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match status {
                     Some(s) if !s.exists => {
@@ -280,7 +279,7 @@ fn side(ui: &mut Ui, state: &mut AppState) {
             for line in &state.mail_state.history {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("•").color(theme::TEAL));
-                    ui.add(egui::Label::new(RichText::new(line).size(12.5).color(theme::TEXT)).wrap());
+                    ui.add(egui::Label::new(RichText::new(line).size(11.0).color(theme::TEXT)).wrap());
                 });
             }
         });

@@ -122,21 +122,21 @@ fn list(ui: &mut Ui, state: &mut AppState) {
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
                 let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
                 let p = ui.painter();
-                p.rect_filled(rect, 12.0, if selected { alpha(color, 0.20) } else { alpha(Color32::WHITE, 0.03 + 0.05 * hover) });
+                p.rect_filled(rect, 0.0, if selected { alpha(color, 0.20) } else { alpha(Color32::WHITE, 0.03 + 0.05 * hover) });
                 if selected {
-                    p.rect_stroke(rect, 12.0, Stroke::new(1.2, alpha(color, 0.8)), StrokeKind::Inside);
+                    p.rect_stroke(rect, 0.0, Stroke::new(2.0, alpha(color, 0.8)), StrokeKind::Inside);
                 }
                 let badge = egui::Rect::from_center_size(egui::pos2(rect.left() + 28.0, rect.center().y), vec2(32.0, 32.0));
                 theme::paint_badge(p, badge, type_icon(&c.r#type), color);
                 let clip = p.with_clip_rect(rect.shrink2(vec2(8.0, 0.0)));
                 let x = rect.left() + 54.0;
-                clip.text(egui::pos2(x, rect.top() + 19.0), egui::Align2::LEFT_CENTER, &c.title, egui::FontId::proportional(14.0), Color32::WHITE);
+                clip.text(egui::pos2(x, rect.top() + 19.0), egui::Align2::LEFT_CENTER, &c.title, egui::FontId::proportional(11.0), Color32::WHITE);
                 let sub = if c.subtitle().is_empty() { c.body.lines().next().unwrap_or("").chars().take(70).collect() } else { c.subtitle() };
-                clip.text(egui::pos2(x, rect.top() + 39.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(12.0), theme::MUTED);
+                clip.text(egui::pos2(x, rect.top() + 39.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(11.0), theme::MUTED);
                 if c.private {
                     let lock = egui::Rect::from_center_size(egui::pos2(rect.right() - 20.0, rect.center().y), vec2(24.0, 24.0));
-                    p.rect_filled(lock, 8.0, alpha(theme::INK, 0.9));
-                    p.text(lock.center(), egui::Align2::CENTER_CENTER, "🔒", egui::FontId::proportional(12.0), theme::ORANGE);
+                    p.rect_filled(lock, 0.0, alpha(theme::INK, 0.9));
+                    p.text(lock.center(), egui::Align2::CENTER_CENTER, "🔒", egui::FontId::proportional(11.0), theme::ORANGE);
                 }
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     select = Some(c.id.clone());
@@ -164,8 +164,8 @@ fn editor(ui: &mut Ui, state: &mut AppState) {
             ui.set_min_height(ui.available_height());
             ui.add_space(80.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("📇").size(46.0));
-                ui.label(RichText::new("Pick a card").size(18.0).strong());
+                ui.label(RichText::new("📇").size(44.0));
+                ui.label(RichText::new("Pick a card").size(16.5).strong());
                 ui.label(RichText::new("Cards are the only facts the AI may use when it writes a resume or a page.").color(theme::MUTED));
             });
         });
@@ -180,8 +180,8 @@ fn editor(ui: &mut Ui, state: &mut AppState) {
             ui.horizontal(|ui| {
                 theme::icon_badge(ui, type_icon(&d.r#type), color, 40.0);
                 ui.vertical(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut d.title).font(egui::FontId::proportional(19.0)).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
-                    ui.label(RichText::new(format!("{}.md · updated {}", d.id, d.updated)).size(11.5).color(theme::FAINT));
+                    ui.add(egui::TextEdit::singleline(&mut d.title).font(egui::FontId::proportional(16.5)).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
+                    ui.label(RichText::new(format!("{}.md · updated {}", d.id, d.updated)).size(11.0).color(theme::FAINT));
                 });
             });
             ui.add_space(4.0);
@@ -212,7 +212,7 @@ fn editor(ui: &mut Ui, state: &mut AppState) {
                 });
             });
             if d.private {
-                ui.label(RichText::new("Private cards stay out of AI prompts for public targets.").size(12.0).color(theme::ORANGE));
+                ui.label(RichText::new("Private cards stay out of AI prompts for public targets.").size(11.0).color(theme::ORANGE));
             }
             theme::caption(ui, "Fact (Markdown)");
             ui.add(egui::TextEdit::multiline(&mut d.body).desired_width(f32::INFINITY).desired_rows(9).margin(vec2(10.0, 8.0)));
@@ -229,7 +229,7 @@ fn editor(ui: &mut Ui, state: &mut AppState) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let saved = state.cards.dirty_since.is_none();
-                ui.label(RichText::new(if saved { "Saved" } else { "Saving…" }).size(11.5).color(theme::FAINT));
+                ui.label(RichText::new(if saved { "Saved" } else { "Saving…" }).size(11.0).color(theme::FAINT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if state.cards.confirm_delete {
                         if ui.button(RichText::new("Yes, move to Trash").color(theme::RED)).clicked() {
@@ -310,7 +310,7 @@ fn capture_window(ui: &mut Ui, state: &mut AppState) {
                                     theme::pill(ui, "private", theme::ORANGE);
                                 }
                             });
-                            ui.add(egui::Label::new(RichText::new(&c.body).size(12.5).color(theme::MUTED)).wrap());
+                            ui.add(egui::Label::new(RichText::new(&c.body).size(11.0).color(theme::MUTED)).wrap());
                         });
                     }
                 });
