@@ -27,6 +27,14 @@ Build the app bundle (`build/vchudaev Dashboard.app`):
 scripts/build_app.sh
 ```
 
+Install the app in `/Applications` (the script builds it first and then starts it):
+
+```bash
+scripts/install.sh
+```
+
+`--dmg` also makes a disk image in `build`. `--dest DIR` sets another folder. If `/Applications` is read-only, the script uses `~/Applications`.
+
 Other modes of the same binary:
 
 | Command | What it does |
@@ -116,6 +124,8 @@ The app reads the mailbox over IMAP when it starts. It opens the mailbox read-on
 The app sends a two-line status to the Busy Bar display through its HTTP API (USB, Wi-Fi or Busy Cloud). `scripts/busybar.rn` builds the text. The LED blinks when mail changes an application.
 
 ## Updates
+
+When the app runs from `/Applications`, an update builds the new version in the repo and then replaces the installed copy.
 
 The app compares its build commit with the app repo. When the remote has new commits, a banner offers "Update and restart": `git pull --ff-only`, rebuild, restart. This needs a git remote for this repo.
 

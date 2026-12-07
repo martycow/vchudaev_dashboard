@@ -58,6 +58,12 @@ fn bundle_path() -> Option<std::path::PathBuf> {
     exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(|p| p.to_path_buf())
 }
 
+/// The folder an installed bundle sits in, or None when the app runs from the repo's own build folder.
+fn installed_dir(bundle: &Path, repo: &Path) -> Option<std::path::PathBuf> {
+    let repo = repo.canonicalize().unwrap_or(repo.to_path_buf());
+    (!bundle.starts_with(&repo)).then(|| bundle.parent().map(|p| p.to_path_buf())).flatten()
+}
+
 /// Pulls (fast-forward only) and rebuilds. Local changes are never discarded:
 /// a pull that cannot fast-forward stops with the git message.
 pub fn install(repo: &Path, behind: u32, log: &mut dyn FnMut(&str)) -> Result<(), String> {
@@ -84,6 +90,18 @@ pub fn install(repo: &Path, behind: u32, log: &mut dyn FnMut(&str)) -> Result<()
     if !build.ok() {
         return Err("The build failed. The running version stays in place.".into());
     }
+    // An installed copy (for example in /Applications) is replaced with the new build.
+    if let Some(bundle) = bundle_path()
+        && let Some(dest) = installed_dir(&bundle, repo)
+    {
+        log(&format!("$ scripts/install.sh --dest {}", dest.display()));
+        let dest = dest.to_string_lossy().to_string();
+        let copy = shell::run("/bin/bash", &["scripts/install.sh", "--no-build", "--no-open", "--dest", &dest], Some(repo), None);
+        log(&copy.combined());
+        if !copy.ok() {
+            return Err("The new build is in the repo, but the installed app could not be replaced.".into());
+        }
+    }
     Ok(())
 }
 
@@ -95,4 +113,16 @@ pub fn restart() -> ! {
         let _ = std::process::Command::new(exe).spawn();
     }
     std::process::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installed_copy_is_told_from_the_build_folder() {
+        let repo = Path::new("/tmp/repo-that-does-not-exist");
+        assert_eq!(installed_dir(Path::new("/Applications/vchudaev Dashboard.app"), repo), Some("/Applications".into()));
+        assert_eq!(installed_dir(&repo.join("build/vchudaev Dashboard.app"), repo), None);
+    }
 }
