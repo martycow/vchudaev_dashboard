@@ -1,0 +1,232 @@
+// vchudaev Dashboard, Glass edition: the look, the layout and the motion (Rune script).
+// The app reloads this file as soon as you save it, so you can tune the interface while it runs.
+// Colours are [red, green, blue] from 0.0 to 1.0. Rectangles are [x, y, width, height] in points.
+// Math comes from the app: sin(x), cos(x), exp(x), lerp(a, b, t), clamp(x, lo, hi).
+
+// ---- Navigation -----------------------------------------------------------------------------
+
+// The sidebar, top to bottom: [id, title, icon, colour].
+pub fn nav() {
+    [
+        ["overview", "Overview", "sparkles", [1.00, 0.33, 0.58]],
+        ["applications", "Applications", "plane", [0.20, 0.52, 1.00]],
+        ["cards", "Fact Cards", "stack", [0.69, 0.36, 0.96]],
+        ["compose", "Compose", "wand", [1.00, 0.60, 0.14]],
+        ["site", "Site", "globe", [0.16, 0.74, 0.76]],
+        ["publish", "Publish", "arrow-up", [0.24, 0.80, 0.42]],
+        ["analytics", "Analytics", "chart", [0.42, 0.40, 0.98]],
+    ]
+}
+
+fn accent_of(section) {
+    for item in nav() {
+        if item[0] == section {
+            return item[3];
+        }
+    }
+    [1.0, 0.33, 0.58]
+}
+
+// ---- Theme ----------------------------------------------------------------------------------
+
+// How the glass and the colour field behind it look on one screen.
+pub fn theme(section, dark) {
+    let accent = accent_of(section);
+    #{
+        accent: accent,
+        // The four colour clouds of the aurora.
+        palette: [
+            [0.22, 0.38, 1.00],
+            [0.66, 0.26, 0.95],
+            [0.10, 0.72, 0.86],
+            [1.00, 0.36, 0.52],
+        ],
+        // Frost: how far the glass spreads what is behind it.
+        blur: 22.0,
+        // Lens: how far the edge of a panel bends the background.
+        refraction: 34.0,
+        // Edge light, 0.0 (flat) to about 1.5 (wet).
+        rim: if dark { 1.0 } else { 0.8 },
+        // Life in the background: bands and drifting lights.
+        energy: 1.0,
+        panel_radius: 30.0,
+        bubble_radius: 24.0,
+        // How strongly a coloured bubble takes its colour.
+        bubble_tint: 0.20,
+        // Selected pills and thumbs.
+        pill_tint: 0.78,
+    }
+}
+
+// ---- Layout ---------------------------------------------------------------------------------
+
+fn row(out, name, x, y, w, h, n, gap) {
+    let each = (w - gap * ((n - 1) as f64)) / (n as f64);
+    for i in 0..n {
+        out[`${name}.${i}`] = [x + (each + gap) * (i as f64), y, each, h];
+    }
+}
+
+// Where every panel of a screen sits. `detail` runs from 0.0 to 1.0 while a side panel opens.
+pub fn layout(section, w, h, detail) {
+    let m = 18.0;
+    let gap = 16.0;
+    let side = 214.0;
+    let out = #{};
+    out["sidebar"] = [m, m, side, h - m * 2.0];
+    let x = m + side + gap;
+    let cw = w - x - m;
+    out["header"] = [x + 6.0, m + 6.0, cw - 12.0, 64.0];
+    let y = m + 84.0;
+    let ch = h - y - m;
+
+    match section {
+        "overview" => {
+            row(out, "stat", x, y, cw, 150.0, 5, gap);
+            let y2 = y + 150.0 + gap;
+            let h2 = h - y2 - m;
+            let right = clamp(cw * 0.36, 320.0, 420.0);
+            let left = cw - right - gap;
+            let top = clamp(h2 * 0.46, 190.0, 300.0);
+            out["pipeline"] = [x, y2, left, top];
+            out["next"] = [x, y2 + top + gap, left, h2 - top - gap];
+            out["traffic"] = [x + left + gap, y2, right, top];
+            out["repos"] = [x + left + gap, y2 + top + gap, right, h2 - top - gap];
+        }
+        "applications" => {
+            let editor = 370.0;
+            let taken = (editor + gap) * detail;
+            out["list"] = [x, y, cw - taken, ch];
+            out["editor"] = [x + cw - taken + gap, y, editor, ch];
+        }
+        "cards" => {
+            out["kinds"] = [x, y, cw, 40.0];
+            out["grid"] = [x, y + 40.0 + gap, cw, ch - 40.0 - gap];
+        }
+        "compose" => {
+            out["targets"] = [x, y, 300.0, ch];
+            out["work"] = [x + 300.0 + gap, y, cw - 300.0 - gap, ch];
+        }
+        "site" => {
+            out["sections"] = [x, y, 200.0, ch];
+            out["values"] = [x + 200.0 + gap, y, cw - 200.0 - gap, ch];
+        }
+        "publish" => {
+            let half = (cw - gap) / 2.0;
+            let top = clamp(ch * 0.30, 150.0, 190.0);
+            out["repo.0"] = [x, y, half, top];
+            out["repo.1"] = [x + half + gap, y, half, top];
+            out["repo.2"] = [x, y + top + gap, half, ch - top - gap];
+            out["repo.3"] = [x + half + gap, y + top + gap, half, ch - top - gap];
+        }
+        "analytics" => {
+            row(out, "stat", x, y, cw, 150.0, 4, gap);
+            out["chart"] = [x, y + 150.0 + gap, cw, ch - 150.0 - gap];
+        }
+        _ => {}
+    }
+    // A dialog in the middle of the window.
+    let dw = clamp(w - 240.0, 520.0, 720.0);
+    let dh = clamp(h - 120.0, 420.0, 660.0);
+    out["dialog"] = [(w - dw) / 2.0, (h - dh) / 2.0, dw, dh];
+    out
+}
+
+// The size a card tile wants: [minimum width, height, gap].
+pub fn card_tile() {
+    [236.0, 136.0, 14.0]
+}
+
+// ---- Motion ---------------------------------------------------------------------------------
+
+// A spring that overshoots a little and settles. t runs from 0.0 to 1.0.
+pub fn spring(t) {
+    let t = clamp(t, 0.0, 1.0);
+    1.0 - exp(-7.0 * t) * cos(11.0 * t) * (1.0 - t)
+}
+
+// How panel number `index` arrives after you switch screens; t is seconds since the switch.
+// Returns [offset down, opacity, scale].
+pub fn enter(index, t) {
+    let local = clamp((t - 0.035 * (index as f64)) / 0.55, 0.0, 1.0);
+    let s = spring(local);
+    [(1.0 - s) * 26.0, clamp(local * 3.0, 0.0, 1.0), 0.96 + 0.04 * s]
+}
+
+// A bubble under the pointer: amount runs 0.0 to 1.0. Returns [growth in points, glow].
+pub fn hover(amount) {
+    [3.0 * spring(amount), 0.4 + 0.6 * amount]
+}
+
+// A bubble being pressed: how many points it shrinks.
+pub fn press(amount) {
+    4.0 * amount
+}
+
+// A sliding selection (sidebar pill, switch thumb): progress 0.0 to 1.0 becomes position 0.0 to 1.0.
+pub fn slide(t) {
+    spring(t)
+}
+
+// A toast: age in seconds and its lifetime. Returns [offset down, opacity].
+pub fn toast(age, life) {
+    let a = clamp(age / 0.4, 0.0, 1.0);
+    let b = clamp((life - age) / 0.3, 0.0, 1.0);
+    [(1.0 - spring(a)) * 40.0, a.min(b)]
+}
+
+// ---- Content --------------------------------------------------------------------------------
+
+pub fn greeting(hour, name) {
+    if hour >= 5 && hour < 12 {
+        `Good morning, ${name}`
+    } else if hour >= 12 && hour < 18 {
+        `Good afternoon, ${name}`
+    } else if hour >= 18 && hour < 23 {
+        `Good evening, ${name}`
+    } else {
+        `Still up, ${name}?`
+    }
+}
+
+// The bubbles at the top of Overview: [label, value, icon, colour].
+pub fn stats(active, talks, offers, reply_rate, cards) {
+    [
+        ["Active", `${active}`, "plane", [0.20, 0.52, 1.00]],
+        ["In talks", `${talks}`, "people", [0.69, 0.36, 0.96]],
+        ["Offers", `${offers}`, "sparkles", [0.24, 0.80, 0.42]],
+        ["Reply rate", `${reply_rate}%`, "reply", [1.00, 0.60, 0.14]],
+        ["Fact cards", `${cards}`, "stack", [1.00, 0.33, 0.58]],
+    ]
+}
+
+// The colour and icon of an application stage.
+pub fn stage(name) {
+    match name {
+        "applied" => ["plane", [0.25, 0.56, 1.00]],
+        "assessment" => ["list", [0.45, 0.42, 0.98]],
+        "interview" => ["people", [0.72, 0.40, 0.98]],
+        "offer" => ["sparkles", [0.24, 0.82, 0.44]],
+        "rejected" => ["cross", [1.00, 0.36, 0.34]],
+        "no reply" => ["moon", [0.62, 0.64, 0.70]],
+        "withdrawn" => ["back", [1.00, 0.62, 0.20]],
+        _ => ["hand", [0.72, 0.56, 0.42]],
+    }
+}
+
+// The label, icon and colour of a fact card type.
+pub fn card_kind(kind) {
+    match kind {
+        "identity" => ["Identity", "person", [0.25, 0.56, 1.00]],
+        "story" => ["Story", "book", [1.00, 0.62, 0.20]],
+        "experience" => ["Experience", "case", [0.42, 0.40, 0.98]],
+        "project" => ["Projects", "pad", [0.72, 0.40, 0.98]],
+        "skill" => ["Skills", "hammer", [0.16, 0.74, 0.76]],
+        "metric" => ["Metrics", "chart", [0.24, 0.82, 0.44]],
+        "uses" => ["Uses", "laptop", [0.25, 0.78, 0.95]],
+        "archive" => ["Archive", "box", [0.72, 0.56, 0.42]],
+        "education" => ["Education", "cap", [1.00, 0.40, 0.66]],
+        "preference" => ["Preferences", "sliders", [0.30, 0.86, 0.72]],
+        _ => ["Notes", "note", [0.98, 0.80, 0.22]],
+    }
+}
