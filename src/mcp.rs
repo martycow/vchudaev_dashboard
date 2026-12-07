@@ -73,7 +73,7 @@ pub fn tools() -> Vec<Value> {
              schema(json!({"id": s, "type": {"type": "string", "enum": CARD_TYPES}, "title": s, "period": s, "org": s, "tags": list,
                            "visibility": {"type": "string", "enum": ["public", "private"]}, "images": list, "links": list, "body": s}), &[])),
         tool("delete_card", "Move a fact card file to the macOS Trash.", schema(json!({"id": s}), &["id"])),
-        tool("list_applications", "List job applications from vchudaev_journey/Applications.md. filter: active (default), all or closed.",
+        tool("list_applications", "List job applications (SQLite database, exported to vchudaev_journey/Applications.md). filter: active (default), all or closed.",
              schema(json!({"filter": {"type": "string", "enum": ["active", "all", "closed"]}, "query": s}), &[])),
         tool("upsert_application", "Add a job application (omit number) or update one by its number; only the fields you pass change. Dates are YYYY-MM-DD.",
              schema(json!({"number": {"type": "integer"}, "company": s, "role": s, "location": s, "applied": s,
@@ -263,7 +263,7 @@ fn call(store: &mut Store, name: &str, a: &Value) -> Result<String, String> {
                 Some(i) => store.applications.rows[i] = row,
                 None => store.applications.rows.push(row),
             }
-            store.save_applications()?;
+            store.save_applications_as("mcp")?;
             Ok(line)
         }
         "list_targets" => {

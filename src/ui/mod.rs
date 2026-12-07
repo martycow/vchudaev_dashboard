@@ -326,7 +326,7 @@ impl AppState {
         }
         if !report.applied.is_empty() {
             self.store.applications.set_last_scanned(&today());
-            if let Err(e) = self.store.save_applications() {
+            if let Err(e) = self.store.save_applications_as("mail") {
                 self.error(e);
             }
         }
@@ -355,7 +355,7 @@ impl AppState {
         match mail::apply(&p, &mut self.store.applications, days) {
             Some(line) => {
                 self.mail_state.note(format!("{}  {line}", today()));
-                match self.store.save_applications() {
+                match self.store.save_applications_as("mail") {
                     Ok(()) => self.toast(line),
                     Err(e) => self.error(e),
                 }

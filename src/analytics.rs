@@ -48,13 +48,37 @@ impl Report {
         Settings::data_dir().join("analytics.json")
     }
 
+    /// Daily counters are rows in the database; the last breakdowns are one JSON value there.
+    /// An old `analytics.json` is read once and moved in.
     pub fn load() -> Report {
-        std::fs::read_to_string(Self::file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        use crate::db;
+        let from_db = db::with(|c| {
+            let Some(mut report) = db::meta(c, "analytics.report").and_then(|t| serde_json::from_str::<Report>(&t).ok()) else { return Ok(None) };
+            report.days = db::analytics_days(c).into_iter().map(|(date, requests, visits, page_views)| Day { date, requests, visits, page_views }).collect();
+            Ok(Some(report))
+        });
+        match from_db {
+            Ok(Some(report)) => report,
+            _ => {
+                let old: Report = std::fs::read_to_string(Self::file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+                if !old.days.is_empty() {
+                    old.save();
+                }
+                old
+            }
+        }
     }
 
     fn save(&self) {
-        let _ = std::fs::create_dir_all(Settings::data_dir());
-        let _ = std::fs::write(Self::file(), serde_json::to_string_pretty(self).unwrap_or_default());
+        let days: Vec<(String, u64, u64, u64)> = self.days.iter().map(|d| (d.date.clone(), d.requests, d.visits, d.page_views)).collect();
+        let rest = Report { days: vec![], ..self.clone() };
+        let saved = crate::db::with(|c| {
+            crate::db::save_analytics_days(c, &days)?;
+            crate::db::set_meta(c, "analytics.report", &serde_json::to_string(&rest).unwrap_or_default())
+        });
+        if saved.is_err() {
+            let _ = std::fs::write(Self::file(), serde_json::to_string_pretty(self).unwrap_or_default());
+        }
     }
 
     pub fn last(&self, n: usize) -> &[Day] {

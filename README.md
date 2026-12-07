@@ -50,7 +50,7 @@ Other modes of the same binary:
 | Section | What it does |
 |---|---|
 | Overview | Numbers, pipeline, follow-ups that are due, mail proposals, repo state |
-| Applications | `vchudaev_journey/Applications.md` as a list with an editor. Edits save by themselves |
+| Applications | The job applications as a list with an editor and a change history. Edits save by themselves |
 | Fact cards | `.md` cards in `vchudaev_journey/facts`. Capture turns free notes into cards with AI |
 | Compose | The AI writes one target file from the cards. Diff, fact check, save |
 | Publish | Commit and push per repo. Public repos ask before a push. Each publish opens the deploy pipeline |
@@ -93,7 +93,7 @@ The site has no tracker and sets no cookies. Cloudflare serves the site and coun
 2. Give the token two permissions for the zone `vchudaev.dev`: Zone / Zone / Read and Zone / Analytics / Read.
 3. Paste the token in Settings, Analytics. The app keeps the token in the macOS Keychain.
 
-Cloudflare keeps the data for approximately one month. The app saves the daily totals in `analytics.json` in the data folder, so the history grows on this Mac.
+Cloudflare keeps the data for approximately one month. The app saves the daily totals in the database in the data folder, so the history grows on this Mac.
 A page view is an HTML answer with status 200. Bots that Cloudflare does not block are in the counts.
 
 Clicks: `public/t.js` in `vchudaev_site` sends `navigator.sendBeacon` to `/e/c/<label>` when a visitor clicks a link or a picture. nginx answers 204. Cloudflare counts the request, and the app shows it as a click. The script obeys Do Not Track.
@@ -103,7 +103,7 @@ Clicks: `public/t.js` in `vchudaev_site` sends `navigator.sendBeacon` to `/e/c/<
 | What | Where |
 |---|---|
 | Settings | `~/Library/Application Support/vchudaev-dashboard/settings.json` |
-| Mail state | `mail_state.json` in the same folder |
+| Database | `dashboard.db` (SQLite) in the same folder: applications, their history, mail state, daily site counters |
 | Secrets | macOS Keychain, service `dev.vchudaev.portfolio-site-manager` |
 
 Keychain accounts: `anthropic`, `openai`, `imap-password`, `busybar-token`. The old app used the same service, so its API keys carry over.
@@ -165,3 +165,13 @@ PDF and DOCX for resumes come from `Tools/resume-gen`, a separate command-line t
 ```bash
 cargo test
 ```
+
+## Database
+
+The app keeps its tables in one SQLite file, `dashboard.db`, in the data folder. The file is private and is not in any repo.
+
+- Fact cards stay Markdown files in `vchudaev_journey`. They are text for people, AI and git.
+- Applications are rows in the database. Each save also writes `vchudaev_journey/Applications.md`, so git has a readable copy and a diff.
+- If you edit `Applications.md` by hand, the app reads the file on the next load and the file wins. The change shows in the history with the source `file`.
+- A missing file or a file without the table does not empty the database.
+- On the first start the app moves `Applications.md`, `mail_state.json` and `analytics.json` into the database. The old JSON files stay where they are.

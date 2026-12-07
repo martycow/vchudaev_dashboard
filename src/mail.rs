@@ -50,12 +50,38 @@ impl MailState {
     fn file() -> std::path::PathBuf {
         Settings::data_dir().join("mail_state.json")
     }
+    /// The state is in the database. An old `mail_state.json` is read once and then left alone.
     pub fn load() -> MailState {
-        std::fs::read_to_string(Self::file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        use crate::db;
+        let from_db = db::with(|c| {
+            let number = |key: &str| db::meta(c, key).and_then(|v| v.parse::<u32>().ok());
+            Ok(number("mail.last_uid").map(|last_uid| MailState {
+                uid_validity: number("mail.uid_validity").unwrap_or(0),
+                last_uid,
+                last_scan: db::meta(c, "mail.last_scan").unwrap_or_default(),
+                pending: db::mail_pending(c).iter().filter_map(|t| serde_json::from_str(t).ok()).collect(),
+                history: db::mail_log(c, 60),
+            }))
+        });
+        match from_db {
+            Ok(Some(state)) => state,
+            _ => {
+                let old: MailState = std::fs::read_to_string(Self::file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+                if old.last_uid > 0 || !old.pending.is_empty() || !old.history.is_empty() {
+                    old.save();
+                }
+                old
+            }
+        }
     }
     pub fn save(&self) {
-        if let Ok(t) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(Self::file(), t);
+        let pending: Vec<String> = self.pending.iter().filter_map(|p| serde_json::to_string(p).ok()).collect();
+        let saved = crate::db::with(|c| crate::db::save_mail(c, self.uid_validity, self.last_uid, &self.last_scan, &pending, &self.history));
+        // Without the database the old file keeps the state.
+        if saved.is_err() {
+            if let Ok(t) = serde_json::to_string_pretty(self) {
+                let _ = std::fs::write(Self::file(), t);
+            }
         }
     }
     pub fn note(&mut self, line: String) {

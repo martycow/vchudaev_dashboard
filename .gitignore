@@ -26,3 +26,8 @@ rustc-ice-*.txt
 # vchudaev Dashboard
 /build
 .DS_Store
+
+# Local data never goes to the repo
+*.db
+*.db-wal
+*.db-shm

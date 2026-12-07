@@ -272,7 +272,28 @@ fn editor(ui: &mut Ui, state: &mut AppState, today: &str) {
                 });
             });
             let saved = state.apps.dirty_since.is_none();
-            ui.label(RichText::new(if saved { "Saved to Applications.md" } else { "Saving…" }).size(11.0).color(theme::FAINT));
+            let note = match (&state.store.db_error, saved) {
+                (_, false) => "Saving…",
+                (None, true) => "Saved to the database · exported to Applications.md",
+                (Some(_), true) => "Saved to Applications.md only (the database did not open)",
+            };
+            ui.label(RichText::new(note).size(11.0).color(theme::FAINT));
+            let changes = state.store.application_history(d.number, 8);
+            if !changes.is_empty() {
+                ui.add_space(8.0);
+                theme::caption(ui, "History");
+                for c in &changes {
+                    let what = match c.field.as_str() {
+                        "added" => format!("added: {}", c.new),
+                        "deleted" => format!("deleted: {}", c.old),
+                        "notes" => "notes changed".to_string(),
+                        f if c.old.is_empty() => format!("{f}: {}", c.new),
+                        f if c.new.is_empty() => format!("{f}: {} removed", c.old),
+                        f => format!("{f}: {} > {}", c.old, c.new),
+                    };
+                    ui.label(RichText::new(format!("{}  {}  {}", c.at, c.source, what)).size(11.0).color(theme::MUTED));
+                }
+            }
         });
     });
     if d != before {

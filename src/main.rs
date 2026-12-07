@@ -1,6 +1,7 @@
 mod ai;
 mod analytics;
 mod busybar;
+mod db;
 mod deploy;
 mod keychain;
 mod mail;
