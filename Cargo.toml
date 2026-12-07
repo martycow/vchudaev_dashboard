@@ -1,8 +1,8 @@
 [package]
 name = "vchudaev_dashboard"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
-description = "vchudaev Dashboard: fact cards, applications tracker, AI compose, publish. Rust + Bevy + Rune."
+description = "vchudaev Dashboard: fact cards, applications tracker, AI compose, publish. Rust + Bevy + Rune, a liquid glass interface."
 publish = false
 
 [[bin]]
@@ -22,10 +22,12 @@ mail-parser = "0.11"
 security-framework = "3"
 chrono = "0.4"
 trash = "5"
-similar = "2"
 dirs = "6"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 toml_edit = "0.25.21"
+# The blur of what is behind the window is asked from macOS; these two reach the window.
+objc2 = "0.6"
+raw-window-handle = "0.6"
 
 [profile.dev]
 opt-level = 1

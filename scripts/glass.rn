@@ -1,4 +1,4 @@
-// vchudaev Dashboard, Glass edition: the look, the layout and the motion (Rune script).
+// vchudaev Dashboard: the look, the layout and the motion (Rune script).
 // The app reloads this file as soon as you save it, so you can tune the interface while it runs.
 // Colours are [red, green, blue] from 0.0 to 1.0. Rectangles are [x, y, width, height] in points.
 // From the app: sin, cos, exp, sqrt, floor, pi(), lerp(a, b, t), clamp(x, lo, hi),
@@ -1139,7 +1139,7 @@ pub fn screen_analytics(data, w, h) {
         _ => |d| d.requests,
     };
     let chart = if days.len() < 2 {
-        #{ kind: "empty", title: "No data yet", text: "The main app fills this in when a Cloudflare token is set in its Settings." }
+        #{ kind: "empty", title: "No data yet", text: "The app reads the counters from Cloudflare when a token is in the Keychain (account cloudflare-analytics)." }
     } else {
         #{
             kind: "plot",
@@ -1301,6 +1301,16 @@ pub fn screen_settings(data, w, h) {
                             items: [text("Soap bubbles")],
                             right: [#{ kind: "toggle", id: "bubbles", value: held(ui, "prefs.bubbles", true), color: tone::teal(), on: ["set", "prefs.bubbles", !held(ui, "prefs.bubbles", true)] }],
                         },
+                        space(12.0),
+                        #{ kind: "title", icon: "cpu", text: "Claude (MCP)", color: blue },
+                        #{ kind: "hbox", items: [text("MCP server")], right: [button("plus", "Register in Claude Code", ["mcp.register"])] },
+                        caption(data.mcp),
+                        space(12.0),
+                        #{ kind: "title", icon: "reload", text: "Updates", color: tone::teal(), note: data.build },
+                        #{ kind: "hbox", items: [text(data.update.line)], right: [
+                            #{ kind: "button", icon: "search", text: "Check", on: ["update.check"], enabled: !data.update.busy },
+                            #{ kind: "button", icon: "bolt", text: "Update and restart", color: tone::teal(), on: ["update.install"], enabled: data.update.ready && !data.update.busy },
+                        ] },
                     ],
                 }],
             },

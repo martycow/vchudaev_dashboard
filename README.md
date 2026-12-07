@@ -11,9 +11,11 @@ guard: none
 
 Desktop app that manages vchudaev.dev: fact cards, job applications, AI-written resume and site files, git publish. It replaces the SwiftUI app in `../vchudaev_site_manager`, which stays in place as a reference.
 
-- **Bevy** runs the window and draws the animated background.
-- **egui** (`bevy_egui`) draws the panels.
-- **Rune** scripts in `scripts/` hold the rules you can change without a rebuild.
+- **Bevy** runs the window. One WGSL shader draws the liquid glass: the moving backdrop and the glass panes.
+- **egui** (`bevy_egui`) draws the text and the controls on top of the glass.
+- **Rune**: `scripts/glass.rn` is the interface (theme, layout, motion and every screen). The app reloads it when the file changes.
+
+The earlier 16-bit console interface is gone. The glass interface is the only one, and the core modules stay the same.
 
 ## Run
 
@@ -41,50 +43,80 @@ Other modes of the same binary:
 |---|---|
 | `dashboard --mcp` | MCP server over stdio (23 tools) |
 | `dashboard --version` | Version and build commit |
-| `VSM_SNAPSHOT=<dir> dashboard` | Saves a PNG of each section, then quits |
-| `VSM_SNAPSHOT=<dir> VSM_SNAPSHOT_DEPLOY=1 dashboard` | Saves pictures of the deploy animation (demo run) |
-| `VSM_ANALYTICS_SAMPLE=1 dashboard` | Opens Analytics with sample numbers |
+| `GLASS_SNAPSHOT=<dir> dashboard` | Saves a PNG of each section, then quits (the screen must be unlocked and awake) |
+| `GLASS_SECTION=<name>` | Starts on one section, or snapshots only that section |
+| `GLASS_SNAPSHOT_OPEN=1` | Snapshots with the editor panels open |
+| `GLASS_APPEARANCE=light\|dark` | Forces the appearance |
 
 ## Sections
 
 | Section | What it does |
 |---|---|
-| Overview | Numbers, pipeline, follow-ups that are due, mail proposals, repo state |
-| Applications | The job applications as a list with an editor and a change history. Edits save by themselves |
-| Fact cards | `.md` cards in `vchudaev_journey/facts`. Capture turns free notes into cards with AI |
-| Compose | The AI writes one target file from the cards. Diff, fact check, save |
-| Site | Editor for vchudaev.dev: texts, theme, home page blocks, games, tools, projects, pages and menu |
-| Publish | Commit and push per repo. Public repos ask before a push. Each publish opens the deploy pipeline |
-| Analytics | Visits, page views, top pages, referrers, countries and clicks on vchudaev.dev |
-| Data flow | Animated diagram of the repos and how data moves between them |
-| Settings | Paths, look and sound, AI engine, targets, mail, Busy Bar, MCP, analytics, updates, scripts |
+| Overview | Numbers, pipeline, follow-ups that are due, site traffic, repo state |
+| Applications | The job applications as a list with an editor |
+| Fact cards | `.md` cards in `vchudaev_journey/facts` |
+| Compose | The AI writes one target file from the cards |
+| Site | Editor for vchudaev.dev: `content.toml`, check and test build |
+| Publish | Commit and push per repo. Each push asks first. Rebuilds resume PDF and DOCX |
+| Analytics | Visits, page views and requests on vchudaev.dev |
+| Settings | Look (palette, typeface, glass), the AI engine, MCP registration, updates |
 
-## Look
+## How the interface is built
 
-The UI uses a 16-bit console style. All of it is original work.
+- **Glass**: `src/glass.rs` and `src/glass.wgsl`. One fullscreen material draws the
+  moving backdrop and up to 64 glass panes: rounded-rect SDF, lens refraction at
+  the bezel, frost blur, chromatic split, rim light, sheen, shadow, pointer glow.
+- **Rune**: `scripts/glass.rn` is the interface. It decides the navigation, the theme
+  of each section, where every panel sits, the springs and the scene (soap bubbles
+  from a generator, colour clouds that turn with time), and it builds all seven
+  screens and Settings: each `screen_*` function gets the app's data and returns a tree of
+  panels, rows, fields and buttons. The comment block "Building blocks of a
+  screen" in the script lists every node and every action.
+- **Rust draws and acts**: `src/feed.rs` hands the data to the script,
+  `src/view.rs` draws the tree as glass and text (egui on top of the shader),
+  `src/act.rs` carries out the actions that clicks ask for. The values of
+  controls (search text, chosen tabs, editor fields) live in one map that the
+  script reads as `data.ui`.
+- The app reloads the script when the file changes. A file that does not compile
+  falls back to the built-in copy; a function that fails at run time shows its
+  error in place of the screen. A screen is rebuilt only when its data changes.
 
-- Fonts: Departure Mono (text), Silkscreen (headings), Pixelify Sans. All three use the SIL Open Font License. The font files and licenses are in `assets/fonts`.
-- Icons: 45 bitmaps of 10 x 10 pixels in `src/ui/icons.rs`.
-- Backdrop: Bevy paints a low-resolution scene on the CPU 12 times a second (`src/ui/scene.rs`).
-- Feedback: sparks on each click, confetti after a publish, a screen shake on an error.
-- Sound: square-wave effects that the app makes itself. Settings, General has the switch and the volume.
+## Settings
 
-## Deploy pipeline
+The gear at the bottom of the sidebar opens Settings: colour palette (six sets and
+your own four colours), typeface (SF Pro, Rounded, Compact, New York, Mono), text size
+and weight, glass body, window opacity, frost, motion, soap bubbles, crisp text,
+appearance, and the AI that Compose uses. The look is kept in `glass.json` in the
+app's data folder (`~/Library/Application Support/vchudaev-dashboard`, or
+`VSM_DATA_DIR`). The script reads it as `prefs` in `theme()` and `scene()`; add a
+colour set in `palettes()` and it shows up in Settings.
 
-A publish opens a window with a 3D scene. The scene shows six stations. A package moves from one station to the next when the real stage is done.
+With "Window opacity" below full the window is see-through: the shader writes
+alpha, and the macOS window server blurs what is behind the window
+(`CGSSetWindowBackgroundBlurRadius`, a private call that terminal apps use too).
+Glass panes stay more solid than the open background.
 
-| Stage | Where | How the app knows that it is done |
-|---|---|---|
-| Commit | This Mac | `git commit` exits with 0 |
-| Push | GitHub | `git push origin HEAD` exits with 0 |
-| Build | GitHub Actions | `gh run list` shows the run for the pushed commit as completed |
-| Deploy branch | `deploy` branch | `git ls-remote origin deploy` returns a new commit |
-| Pull | Raspberry Pi | The home page of vchudaev.dev changes (the Pi timer runs every 5 minutes) |
-| Live | vchudaev.dev | The page answers with HTTP 200 |
+Text is the system font (SF) in the weights macOS uses (400, 590, 700), drawn
+unhinted at sub-pixel places with a little stem thickening,
+as macOS draws it. "Crisp text" snaps letters to pixels instead.
 
-Only `vchudaev_site` and `vchudaev_resume` deploy the site. For the other repos the stages after Push are skipped.
-Bevy renders the scene into a 480 x 270 texture, and the window shows this texture.
-The button "Preview the deploy animation" on the Publish screen starts a demo run. The demo run does not commit or push.
+## Keys
+
+- `Cmd+1` … `Cmd+7`: sections
+- `Cmd+,`: Settings
+- `Cmd+R`: reload data
+
+
+## Safety
+
+The rules that protect data are in Rust (`src/act.rs`), so a script edit cannot
+remove them. A push runs only after `publish.ask` and then `publish.push` for the
+same repository: two clicks. A card moves to the Trash only on the second click.
+Private fact cards are never written to public targets; that rule lives in the core.
+
+## Core without a screen
+
+These modules are in the build and have tests, but the glass interface has no screen for them yet: `mail.rs` (IMAP scan), `busybar.rs`, `deploy.rs` (pipeline follower). Their sections below describe the core. The MCP server does not need them.
 
 ## Analytics
 
@@ -128,11 +160,11 @@ The app sends a two-line status to the Busy Bar display through its HTTP API (US
 
 When the app runs from `/Applications`, an update builds the new version in the repo and then replaces the installed copy.
 
-The app compares its build commit with the app repo. When the remote has new commits, a banner offers "Update and restart": `git pull --ff-only`, rebuild, restart. This needs a git remote for this repo.
+The app compares its build commit with the app repo when it starts. When the remote has new commits, Settings, Updates offers "Update and restart": `git pull --ff-only`, `scripts/build_app.sh`, `scripts/install.sh`, restart. This needs a git remote for this repo.
 
 ## MCP
 
-Settings, then MCP server, shows the command and can register the server in Claude Code:
+Settings, Claude (MCP), shows the command, and "Register in Claude Code" registers the binary that runs:
 
 ```bash
 claude mcp add --scope user vchudaev-dashboard -- /path/to/dashboard --mcp
@@ -177,12 +209,13 @@ An MCP client reads `site_schema` first. Then it reads values with `site_get` an
 | `src/mcp.rs` | MCP server |
 | `src/site.rs` | Reads and writes the site content file and pages |
 | `src/scripting.rs` | Rune runtime |
-| `src/ui` | Bevy app and egui sections |
-| `src/ui/theme.rs`, `icons.rs`, `juice.rs` | Pixel style, icons, particles |
-| `src/ui/scene.rs` | Backdrop, sound |
-| `src/ui/site_editor.rs` | Site section |
-| `src/ui/warehouse.rs` | 3D deploy scene |
-| `scripts/*.rn` | Rune scripts |
+| `src/frame.rs`, `app.rs` | The window, its state and the background jobs |
+| `src/glass.rs`, `glass.wgsl` | The glass shader |
+| `src/script.rs`, `feed.rs` | Runs `glass.rn` and hands it the data |
+| `src/view.rs`, `ui.rs`, `icons.rs` | Draw the tree that the script returns |
+| `src/act.rs` | Carries out the actions of clicks; the safety rules |
+| `scripts/glass.rn` | The interface |
+| `scripts/mail_rules.rn`, `busybar.rn` | Rules for mail and the Busy Bar |
 | `Tools/resume-gen` | Standalone tool: resume Markdown to PDF and DOCX |
 
 PDF and DOCX for resumes come from `Tools/resume-gen`, a separate command-line tool in this repo (see `Tools/resume-gen/README.md`). The app bundle carries a copy of it.

@@ -37,6 +37,24 @@ pub fn open_card(dash: &mut Dash, id: Option<&str>) {
     dash.cards.opened = dash.now;
 }
 
+/// The command line that starts this binary as an MCP server.
+pub fn mcp_binary() -> String {
+    std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or("dashboard".into())
+}
+
+fn register_mcp() -> Result<String, String> {
+    use crate::shell;
+    if shell::which("claude").is_none() {
+        return Err("The claude CLI is not installed.".into());
+    }
+    let exe = mcp_binary();
+    // The entry of the old SwiftUI app goes away too.
+    let _ = shell::run("claude", &["mcp", "remove", "--scope", "user", "vchudaev-site"], None, None);
+    let _ = shell::run("claude", &["mcp", "remove", "--scope", "user", "vchudaev-dashboard"], None, None);
+    let r = shell::run("claude", &["mcp", "add", "--scope", "user", "vchudaev-dashboard", "--", &exe, "--mcp"], None, None);
+    if r.ok() { Ok("Registered. Restart Claude Code sessions to see the tools.".into()) } else { Err(r.combined()) }
+}
+
 pub fn run(dash: &mut Dash, action: &Value) {
     let name = arg(action, 0);
     match name.as_str() {
@@ -60,12 +78,12 @@ pub fn run(dash: &mut Dash, action: &Value) {
             dash.toast("The look is back to its defaults.", false);
         }
         "script.open" => {
-            let path = dash.store.settings.repo_path("manager").join("apps/glass/scripts/glass.rn").to_string_lossy().to_string();
+            let path = dash.store.settings.repo_path("manager").join("scripts/glass.rn").to_string_lossy().to_string();
             std::thread::spawn(move || {
                 crate::shell::run("open", &["-t", &path], None, None);
             });
         }
-        // Which AI writes in Compose. The main app reads the same setting.
+        // Which AI writes in Compose.
         "settings.engine" => {
             let id = arg(action, 1);
             if let Some(engine) = crate::ai::PROVIDERS.iter().find(|p| p.0 == id) {
@@ -74,6 +92,24 @@ pub fn run(dash: &mut Dash, action: &Value) {
                     dash.store.settings.save();
                     dash.toast(format!("Compose now uses {}.", engine.1), false);
                 }
+            }
+        }
+        // Claude Code gets this very binary as its MCP server.
+        "mcp.register" => {
+            let tx = dash.tx.clone();
+            dash.toast("Registering in Claude Code…", false);
+            std::thread::spawn(move || {
+                let _ = match register_mcp() {
+                    Ok(text) => tx.send(Msg::Toast(text, false)),
+                    Err(e) => tx.send(Msg::Toast(e, true)),
+                };
+            });
+        }
+        "update.check" => dash.check_update(),
+        "update.install" => {
+            if dash.update.as_ref().is_some_and(|u| u.available()) {
+                dash.toast("Updating: pull, build, install. The app restarts when it is done.", false);
+                dash.install_update();
             }
         }
         "reload" => {

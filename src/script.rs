@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(nums(&scene["palette"][0], [0.0; 3]), nums(&look(serde_json::json!({"palette": 2}))["palette"][0], [0.0; 3]));
 
         // The Settings screen itself.
-        let data = |ui: Value| serde_json::json!({"engines": [{"id": "claudeAPI", "name": "Claude API"}, {"id": "claudeCLI", "name": "Claude Code CLI"}], "engine": "claudeCLI", "dark": false, "prefs_file": "/tmp/glass.json", "since": 2.0, "ui": ui});
+        let data = |ui: Value| serde_json::json!({"engines": [{"id": "claudeAPI", "name": "Claude API"}, {"id": "claudeCLI", "name": "Claude Code CLI"}], "engine": "claudeCLI", "dark": false, "prefs_file": "/tmp/glass.json", "build": "v0.4.0 · commit abc1234", "update": {"line": "Up to date.", "busy": false, "ready": false}, "mcp": "/Applications/vchudaev Dashboard.app/Contents/MacOS/dashboard --mcp", "since": 2.0, "ui": ui});
         let tree = s.call("screen_settings", (to_rune(data(serde_json::json!({}))), 1320.0, 860.0)).unwrap_or_else(|| panic!("{:?}", s.problem("screen_settings")));
         assert_eq!(text(&tree["title"]), "Settings");
         let swatches = find(&tree, "swatches");

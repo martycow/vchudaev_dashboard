@@ -13,7 +13,7 @@ use serde_json::Value;
 
 pub fn run() {
     let dash = Dash::new();
-    let script = GlassScript::load(dash.store.settings.repo_path("manager").join("apps/glass/scripts/glass.rn"));
+    let script = GlassScript::load(dash.store.settings.repo_path("manager").join("scripts/glass.rn"));
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
@@ -41,7 +41,15 @@ pub fn run() {
         focused_mode: bevy::winit::UpdateMode::Continuous,
         unfocused_mode: bevy::winit::UpdateMode::reactive_low_power(std::time::Duration::from_millis(250)),
     })
-    .add_systems(Startup, |dash: Res<Dash>| dash.refresh_repos())
+    .add_systems(Startup, |mut dash: ResMut<Dash>| {
+        dash.refresh_repos();
+        if std::env::var("GLASS_SNAPSHOT").is_err() {
+            dash.refresh_analytics();
+            if dash.store.settings.update.check_on_start {
+                dash.check_update();
+            }
+        }
+    })
     .add_systems(EguiPrimaryContextPass, frame);
     if let Ok(dir) = std::env::var("GLASS_SNAPSHOT") {
         let _ = std::fs::create_dir_all(&dir);

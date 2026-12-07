@@ -19,6 +19,9 @@ pub enum Msg {
     Published(Result<String, String>),
     Regenerated(Result<String, String>),
     SiteBuilt(String),
+    Update(crate::selfupdate::UpdateInfo),
+    UpdateInstalled(Result<(), String>),
+    Analytics(Result<Report, String>),
 }
 
 pub struct Toast {
@@ -91,12 +94,15 @@ pub struct Dash {
     pub compose: ComposeUi,
     pub site: SiteUi,
     pub publish: PublishUi,
+    /// What the last look at the app's own repository found.
+    pub update: Option<crate::selfupdate::UpdateInfo>,
+    pub update_busy: bool,
     /// Everything the script's controls hold: search text, chosen tabs, the fields of the
     /// editors. The script reads it as `data.ui` and names a key in a node's `bind`.
     pub ui: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Where this edition keeps its look preferences, next to the app's own settings.
+/// Where the look preferences are kept, next to the settings.
 pub fn prefs_file() -> std::path::PathBuf {
     crate::model::Settings::data_dir().join("glass.json")
 }
@@ -113,7 +119,7 @@ impl Dash {
     pub fn new() -> Dash {
         let (tx, rx) = channel();
         let section = std::env::var("GLASS_SECTION").ok().filter(|s| SECTIONS.contains(&s.as_str())).unwrap_or_else(|| "overview".into());
-        // The look preferences of this edition: the keys "prefs.*" of the controls.
+        // The look preferences: the keys "prefs.*" of the controls.
         let mut ui = serde_json::Map::new();
         if let Some(saved) = std::fs::read_to_string(prefs_file()).ok().and_then(|t| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&t).ok()) {
             for (key, value) in saved {
@@ -144,6 +150,8 @@ impl Dash {
             compose: ComposeUi::default(),
             site: SiteUi::default(),
             publish: PublishUi::default(),
+            update: None,
+            update_busy: false,
             ui,
         };
         dash.prefs_saved = dash.prefs().to_string();
@@ -217,6 +225,7 @@ impl Dash {
         self.report = Report::load();
         self.site.doc = None;
         self.refresh_repos();
+        self.refresh_analytics();
     }
 
     pub fn refresh_repos(&self) {
@@ -226,6 +235,70 @@ impl Dash {
             let repos = crate::model::REPOS.iter().map(|kind| shell::repo_status(kind, &settings.repo_path(kind))).collect();
             let _ = tx.send(Msg::Repos(repos));
         });
+    }
+
+    /// Reads fresh site counters from Cloudflare, when a token is in the Keychain.
+    pub fn refresh_analytics(&self) {
+        let a = self.store.settings.analytics.clone();
+        if !a.enabled {
+            return;
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let Some(token) = crate::keychain::get(crate::analytics::TOKEN_ACCOUNT) else { return };
+            let zone = if a.zone_id.trim().is_empty() { crate::analytics::zone_id(&token, a.domain.trim()) } else { Ok(a.zone_id.trim().to_string()) };
+            let report = zone.and_then(|z| {
+                crate::analytics::fetch(&token, &z, a.range_days).map(|mut r| {
+                    r.zone_id = z;
+                    r
+                })
+            });
+            let _ = tx.send(Msg::Analytics(report));
+        });
+    }
+
+    /// Looks at the app's own repository for new commits.
+    pub fn check_update(&mut self) {
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        let repo = self.store.settings.repo_path("manager");
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Update(crate::selfupdate::check(&repo)));
+        });
+    }
+
+    /// Pulls, rebuilds and replaces the installed app. The window restarts when it is done.
+    pub fn install_update(&mut self) {
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        let repo = self.store.settings.repo_path("manager");
+        let behind = self.update.as_ref().map(|u| u.behind).unwrap_or(0);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::UpdateInstalled(crate::selfupdate::install(&repo, behind, &mut |_| {})));
+        });
+    }
+
+    /// One line about the update state, for Settings.
+    pub fn update_line(&self) -> String {
+        if self.update_busy {
+            return "Working…".into();
+        }
+        match &self.update {
+            None => "Not checked yet.".into(),
+            Some(u) => match &u.error {
+                Some(e) => e.clone(),
+                None if !u.has_remote => "The repository has no remote.".into(),
+                None if u.behind > 0 => format!("{} new commits wait on the remote.", u.behind),
+                None if u.needs_rebuild => format!("The repository is at {}, newer than this build.", u.head),
+                None => "Up to date.".into(),
+            },
+        }
     }
 
     /// Takes what the background jobs sent.
@@ -258,6 +331,34 @@ impl Dash {
                     self.report(result, "PDF and DOCX are rebuilt.");
                     self.refresh_repos();
                 }
+                Msg::Update(info) => {
+                    self.update_busy = false;
+                    let ready = info.available() && info.error.is_none();
+                    if ready {
+                        self.toast("An update is ready. Settings has the button.", false);
+                    }
+                    self.update = Some(info);
+                    if ready && self.store.settings.update.auto_install {
+                        self.install_update();
+                    }
+                }
+                Msg::UpdateInstalled(result) => {
+                    self.update_busy = false;
+                    match result {
+                        Ok(()) => crate::selfupdate::restart(),
+                        Err(e) => self.toast(e, true),
+                    }
+                }
+                Msg::Analytics(result) => match result {
+                    Ok(report) => {
+                        if self.store.settings.analytics.zone_id.is_empty() && !report.zone_id.is_empty() {
+                            self.store.settings.analytics.zone_id = report.zone_id.clone();
+                            self.store.settings.save();
+                        }
+                        self.report = report;
+                    }
+                    Err(e) => self.toast(format!("Analytics: {e}"), true),
+                },
                 Msg::SiteBuilt(text) => {
                     self.site.building = false;
                     self.site.report = text;

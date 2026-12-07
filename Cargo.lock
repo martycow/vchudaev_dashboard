@@ -5943,12 +5943,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
-name = "similar"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
-
-[[package]]
 name = "skrifa"
 version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6720,7 +6714,7 @@ dependencies = [
 
 [[package]]
 name = "vchudaev_dashboard"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bevy",
  "bevy_egui",
@@ -6729,12 +6723,13 @@ dependencies = [
  "imap",
  "mail-parser",
  "native-tls",
+ "objc2 0.6.5",
+ "raw-window-handle",
  "rune",
  "rusqlite",
  "security-framework",
  "serde",
  "serde_json",
- "similar",
  "toml_edit",
  "trash",
  "ureq",
