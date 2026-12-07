@@ -26,6 +26,8 @@ pub struct GlassScript {
     /// Goes up on every reload, so cached answers can be dropped.
     pub generation: u32,
     complained: Mutex<BTreeSet<String>>,
+    /// The last failure of each function, for the screen to show.
+    problems: Mutex<HashMap<String, String>>,
     cache: Mutex<HashMap<String, Value>>,
 }
 
@@ -36,6 +38,30 @@ fn math() -> Result<Module, rune::ContextError> {
     m.function("exp", |x: f64| x.exp()).build()?;
     m.function("lerp", |a: f64, b: f64, t: f64| a + (b - a) * t).build()?;
     m.function("clamp", |x: f64, lo: f64, hi: f64| x.max(lo).min(hi)).build()?;
+    m.function("sqrt", |x: f64| x.max(0.0).sqrt()).build()?;
+    m.function("floor", |x: f64| x.floor()).build()?;
+    m.function("pi", || std::f64::consts::PI).build()?;
+    // Colours are [red, green, blue] lists.
+    // Taken as shared values, so a script can keep using both colours afterwards.
+    m.function("mix", |a: rune::Value, b: rune::Value, t: f64| {
+        let list = |v: &rune::Value| nums(&serde_json::to_value(v).unwrap_or(Value::Null), [0.0f32; 3]);
+        let (a, b) = (list(&a), list(&b));
+        (0..3).map(|i| (a[i] + (b[i] - a[i]) * t as f32) as f64).collect::<Vec<f64>>()
+    })
+    .build()?;
+    m.function("hsl", |h: f64, s: f64, l: f64| {
+        let f = |n: f64| {
+            let k = (n + h.rem_euclid(1.0) * 12.0) % 12.0;
+            l - s * l.min(1.0 - l) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+        };
+        vec![f(0.0), f(8.0), f(4.0)]
+    })
+    .build()?;
+    m.function("capital", |s: &str| {
+        let mut c = s.chars();
+        c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+    })
+    .build()?;
     Ok(m)
 }
 
@@ -71,7 +97,7 @@ impl GlassScript {
         }
         let origin = if loaded.is_some() { path.to_string_lossy().to_string() } else { "built-in".to_string() };
         let (runtime, unit) = loaded.unwrap_or_else(|| compile("glass.rn", BUILTIN).expect("the built-in glass.rn compiles"));
-        GlassScript { runtime, unit, path, origin, warning, modified, last_check: 0.0, generation: 0, complained: Mutex::default(), cache: Mutex::default() }
+        GlassScript { runtime, unit, path, origin, warning, modified, last_check: 0.0, generation: 0, complained: Mutex::default(), problems: Mutex::default(), cache: Mutex::default() }
     }
 
     /// Looks at the file twice a second and reloads it after a save. Returns a line for a toast.
@@ -98,14 +124,27 @@ impl GlassScript {
     pub fn call(&self, name: &str, args: impl rune::runtime::GuardedArgs) -> Option<Value> {
         let result = Vm::new(self.runtime.clone(), self.unit.clone()).call([name], args);
         match result {
-            Ok(v) => serde_json::to_value(&v).ok(),
+            Ok(v) => {
+                if let Ok(mut p) = self.problems.lock() {
+                    p.remove(name);
+                }
+                serde_json::to_value(&v).ok()
+            }
             Err(e) => {
+                if let Ok(mut p) = self.problems.lock() {
+                    p.insert(name.to_string(), e.to_string());
+                }
                 if self.complained.lock().is_ok_and(|mut c| c.insert(name.to_string())) {
                     eprintln!("glass.rn: {name} failed: {e}");
                 }
                 None
             }
         }
+    }
+
+    /// Why the last call of `name` failed, if it did.
+    pub fn problem(&self, name: &str) -> Option<String> {
+        self.problems.lock().ok().and_then(|p| p.get(name).cloned())
     }
 
     /// Like `call`, but remembers the answer for `key` until the script is reloaded.
@@ -119,6 +158,11 @@ impl GlassScript {
         }
         v
     }
+}
+
+/// App data for a script: JSON in, a Rune value out (objects, lists, numbers, strings).
+pub fn to_rune(data: Value) -> rune::Value {
+    serde_json::from_value(data).unwrap_or(rune::Value::empty())
 }
 
 // Tolerant readers: a script may write 1 where 1.0 is meant.
@@ -168,6 +212,80 @@ mod tests {
         assert_eq!(nums(&s.call("card_tile", ()).unwrap(), [0.0; 3])[0], 236.0);
         assert!(num(&s.call("spring", (1.0,)).unwrap(), 0.0) > 0.99);
         assert!(s.call("hover", (0.5,)).is_some() && s.call("press", (1.0,)).is_some() && s.call("toast", (0.2, 3.0)).is_some() && s.call("slide", (0.5,)).is_some());
+    }
+
+    fn sample() -> Value {
+        serde_json::json!({
+            "name": "Slava", "hour": 9, "date": "Monday", "since": 0.35,
+            "counts": {"active": 2, "talks": 0, "offers": 0, "reply_rate": 38, "cards": 53},
+            "pipeline": [{"stage": "applied", "count": 2}, {"stage": "offer", "count": 0}, {"stage": "rejected", "count": 19}],
+            "total": 21,
+            "next": [{"company": "Nintendo", "role": "Engineer", "next_step": "", "due": "2026-12-12", "stage": "applied", "late": false}],
+            "visits": 50, "traffic": [1, 4, 2, 8],
+            "repos": [{"name": "vchudaev_site", "branch": "main", "changed": 0}, {"name": "vchudaev_dashboard", "branch": "main", "changed": 64}],
+            "repos_ready": true,
+        })
+    }
+
+    #[test]
+    fn overview_is_built_by_the_script() {
+        let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
+        let view = s.call("overview", (to_rune(sample()), 1320.0, 860.0));
+        assert!(view.is_some(), "{:?}", s.problem("overview"));
+        let view = view.unwrap();
+        assert!(text(&view["title"]).contains("morning"));
+        let nodes = view["nodes"].as_array().unwrap();
+        assert_eq!(nodes.iter().filter(|n| n["kind"] == "stat").count(), 5);
+        let panels: Vec<&Value> = nodes.iter().filter(|n| n["kind"] == "panel").collect();
+        assert_eq!(panels.len(), 4);
+        for n in nodes {
+            assert_eq!(n["rect"].as_array().map(|r| r.len()), Some(4), "{n}");
+        }
+        // Two stages have applications, so two bars; the empty stage is filtered out.
+        let bars = panels[0]["items"].as_array().unwrap();
+        assert_eq!(bars.len(), 2);
+        assert_eq!(text(&bars[1]["label"]), "Rejected");
+        let share = num(&bars[1]["share"], 0.0);
+        assert!(share > 0.3 && share < 19.0 / 21.0, "the bar is still growing: {share}");
+        assert_eq!(text(&panels[1]["items"][0]["sub"]), "Engineer");
+        assert_eq!(text(&panels[2]["items"][0]["kind"]), "chart");
+        assert_eq!(text(&panels[3]["items"][1]["right"]), "64 changed");
+        assert_eq!(text(&panels[3]["go"]), "publish");
+        // Nothing to show: every panel says so instead of staying empty.
+        let mut empty = sample();
+        empty["pipeline"] = serde_json::json!([]);
+        empty["total"] = 0.into();
+        empty["next"] = serde_json::json!([]);
+        empty["traffic"] = serde_json::json!([]);
+        empty["repos"] = serde_json::json!([]);
+        empty["repos_ready"] = false.into();
+        let view = s.call("overview", (to_rune(empty), 1320.0, 860.0)).unwrap();
+        for p in view["nodes"].as_array().unwrap().iter().filter(|n| n["kind"] == "panel") {
+            assert_eq!(text(&p["items"][0]["kind"]), "text", "{p}");
+        }
+    }
+
+    #[test]
+    fn the_scene_moves_and_stays_on_screen() {
+        let s = GlassScript::load(PathBuf::from("/nonexistent/glass.rn"));
+        let mut seen = vec![];
+        for t in [0.0, 10.0, 137.5, 4000.0] {
+            let scene = s.call("scene", ("overview", t, 1320.0, 860.0));
+            assert!(scene.is_some(), "{:?}", s.problem("scene"));
+            let scene = scene.unwrap();
+            let bubbles = scene["bubbles"].as_array().unwrap();
+            assert_eq!(bubbles.len(), 6);
+            for b in bubbles {
+                let b = nums(b, [0.0; 3]);
+                assert!(b[0] > -60.0 && b[0] < 1380.0 && b[1] > -120.0 && b[1] < 980.0 && b[2] > 8.0 && b[2] < 40.0, "{b:?}");
+            }
+            for c in scene["palette"].as_array().unwrap() {
+                assert!(nums(c, [-1.0; 3]).iter().all(|x| (0.0..=1.0).contains(x)), "{c}");
+            }
+            assert_eq!(scene["palette"].as_array().unwrap().len(), 4);
+            seen.push(nums(&bubbles[0], [0.0; 3])[1]);
+        }
+        assert!(seen[0] != seen[1], "bubbles rise");
     }
 
     #[test]

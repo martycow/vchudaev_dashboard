@@ -24,8 +24,12 @@ Bundle: `scripts/build_app.sh` writes `build/vchudaev Dashboard Glass.app`.
   Each widget registers its pane with the glass layer every frame.
 - **Rune**: `scripts/glass.rn` decides the navigation, the theme of each section,
   the layout numbers, springs, hover and press response, toasts and greetings.
-  The app reloads the file when it changes. A broken script falls back to the
-  last good one.
+  It also builds the whole Overview screen from app data (`overview`: structs with
+  methods, an enum of panel items, closures and iterators) and runs the scene
+  (`scene`: a generator hands out soap bubbles, the colour clouds turn with time).
+  Rust only draws what the script describes.
+  The app reloads the file when it changes. A broken file falls back to the
+  built-in copy; a function that fails at run time shows its error on the screen.
 
 ## Keys
 

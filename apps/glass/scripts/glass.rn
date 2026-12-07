@@ -1,7 +1,11 @@
 // vchudaev Dashboard, Glass edition: the look, the layout and the motion (Rune script).
 // The app reloads this file as soon as you save it, so you can tune the interface while it runs.
 // Colours are [red, green, blue] from 0.0 to 1.0. Rectangles are [x, y, width, height] in points.
-// Math comes from the app: sin(x), cos(x), exp(x), lerp(a, b, t), clamp(x, lo, hi).
+// From the app: sin, cos, exp, sqrt, floor, pi(), lerp(a, b, t), clamp(x, lo, hi),
+// mix(colour, colour, t), hsl(hue, saturation, lightness), capital(text).
+//
+// What lives here: the navigation, the theme, every panel's place, all motion, the whole
+// Overview screen (built from app data as a tree of panels) and the living scene behind it.
 
 // ---- Navigation -----------------------------------------------------------------------------
 
@@ -228,5 +232,220 @@ pub fn card_kind(kind) {
         "education" => ["Education", "cap", [1.00, 0.40, 0.66]],
         "preference" => ["Preferences", "sliders", [0.30, 0.86, 0.72]],
         _ => ["Notes", "note", [0.98, 0.80, 0.22]],
+    }
+}
+
+// ---- Colours --------------------------------------------------------------------------------
+
+mod tone {
+    pub fn blue() { [0.25, 0.56, 1.00] }
+    pub fn orange() { [1.00, 0.60, 0.14] }
+    pub fn teal() { [0.16, 0.74, 0.76] }
+    pub fn green() { [0.27, 0.86, 0.47] }
+    pub fn amber() { [1.00, 0.67, 0.20] }
+    pub fn red() { [1.00, 0.35, 0.31] }
+    pub fn grey() { [0.62, 0.64, 0.70] }
+    pub fn white() { [1.0, 1.0, 1.0] }
+}
+
+// ---- Building blocks of a screen ------------------------------------------------------------
+
+// What can sit inside a panel.
+enum Item {
+    // A labelled bar; share runs 0.0 to 1.0.
+    Bar { label, icon, color, count, share },
+    // A line you can click. mark is "ring" or "dot"; stage adds a stage chip ("" for none).
+    Row { title, sub, right, stage, mark, color },
+    // A smooth line chart.
+    Chart { values, color },
+    // A quiet line of text.
+    Text(text),
+}
+
+impl Item {
+    fn build(self) {
+        match self {
+            Item::Bar { label, icon, color, count, share } => #{ kind: "bar", label: label, icon: icon, color: color, count: count, share: share },
+            Item::Row { title, sub, right, stage, mark, color } => #{ kind: "row", title: title, sub: sub, right: right, stage: stage, mark: mark, color: color },
+            Item::Chart { values, color } => #{ kind: "chart", values: values, color: color },
+            Item::Text(text) => #{ kind: "text", text: text },
+        }
+    }
+}
+
+// A glass sheet with a title. `slot` names its place in layout().
+struct Panel { slot, title, icon, color, note, go, items }
+
+impl Panel {
+    fn new(slot, title, icon, color) {
+        Panel { slot: slot, title: title, icon: icon, color: color, note: "", go: "", items: [] }
+    }
+
+    // Small text at the right of the title.
+    fn with_note(self, note) {
+        self.note = note;
+        self
+    }
+
+    // The section that a click on a row or a chart opens.
+    fn opens(self, section) {
+        self.go = section;
+        self
+    }
+
+    fn add(self, item) {
+        self.items.push(item.build());
+        self
+    }
+
+    // Takes anything you can loop over: a list, an iterator, a generator.
+    fn extend(self, items) {
+        for item in items {
+            self.items.push(item.build());
+        }
+        self
+    }
+
+    fn build(self, slots) {
+        #{ kind: "panel", rect: slots[self.slot], title: self.title, icon: self.icon, color: self.color, note: self.note, go: self.go, items: self.items }
+    }
+}
+
+fn ease_out(t) {
+    let t = 1.0 - clamp(t, 0.0, 1.0);
+    1.0 - t * t * t
+}
+
+// ---- Overview -------------------------------------------------------------------------------
+
+// The whole first screen. `data` comes from the app:
+//   name, hour, date, since (seconds on this screen),
+//   counts: active, talks, offers, reply_rate, cards
+//   pipeline: [stage, count]..., total
+//   next: [company, role, next_step, due, stage, late]...
+//   visits, traffic: [requests per day]
+//   repos: [name, branch, changed]..., repos_ready
+// Returns the title, the subtitle and the list of things to draw.
+pub fn overview(data, w, h) {
+    let slots = layout("overview", w, h, 0.0);
+    let c = data.counts;
+    let nodes = [];
+
+    // The coloured bubbles on top.
+    let i = 0;
+    for s in stats(c.active, c.talks, c.offers, c.reply_rate, c.cards) {
+        nodes.push(#{
+            kind: "stat",
+            rect: slots[`stat.${i}`],
+            label: s[0],
+            value: s[1],
+            icon: s[2],
+            color: s[3],
+            go: if s[2] == "stack" { "cards" } else { "applications" },
+        });
+        i += 1;
+    }
+
+    // The pipeline: one bar per stage that has applications. The bars grow in.
+    let grow = ease_out(data.since / 0.7);
+    let total = if data.total > 0 { data.total as f64 } else { 1.0 };
+    let bars = data.pipeline.iter().filter(|s| s.count > 0).map(|s| {
+        let look = stage(s.stage);
+        Item::Bar { label: capital(s.stage), icon: look[0], color: look[1], count: s.count, share: (s.count as f64) / total * grow }
+    });
+    let pipeline = Panel::new("pipeline", "Pipeline", "chart", tone::blue()).extend(bars);
+    if data.total == 0 {
+        pipeline.add(Item::Text("No applications yet."));
+    }
+    nodes.push(pipeline.build(slots));
+
+    // What is due next.
+    let next = Panel::new("next", "Next steps", "calendar", tone::orange()).opens("applications");
+    if data.next.is_empty() {
+        next.add(Item::Text("Nothing is due. Enjoy the calm."));
+    }
+    next.extend(data.next.iter().map(|r| Item::Row {
+        title: r.company,
+        sub: if r.next_step == "" { r.role } else { r.next_step },
+        right: r.due,
+        stage: r.stage,
+        mark: "ring",
+        color: if r.late { tone::red() } else { tone::grey() },
+    }));
+    nodes.push(next.build(slots));
+
+    // The site's traffic.
+    let traffic = Panel::new("traffic", "vchudaev.dev", "globe", tone::teal()).with_note(`${data.visits} visits in 7 days`).opens("analytics");
+    if data.traffic.len() < 2 {
+        traffic.add(Item::Text("No traffic data yet."));
+    } else {
+        traffic.add(Item::Chart { values: data.traffic, color: tone::teal() });
+    }
+    nodes.push(traffic.build(slots));
+
+    // The four repositories.
+    let repos = Panel::new("repos", "Repositories", "box", tone::green()).opens("publish");
+    if !data.repos_ready {
+        repos.add(Item::Text("Reading git…"));
+    }
+    repos.extend(data.repos.iter().map(|r| Item::Row {
+        title: r.name,
+        sub: r.branch,
+        right: if r.changed == 0 { "clean" } else { `${r.changed} changed` },
+        stage: "",
+        mark: "dot",
+        color: if r.changed == 0 { tone::green() } else { tone::amber() },
+    }));
+    nodes.push(repos.build(slots));
+
+    #{ title: greeting(data.hour, data.name), subtitle: data.date, nodes: nodes }
+}
+
+// ---- The living scene -----------------------------------------------------------------------
+
+// Soap bubbles that rise slowly in front of the interface. A generator: it hands out one
+// bubble at a time, [x, y, radius, colour, tint, opacity].
+fn bubbles(section, t, w, h) {
+    let count = match section {
+        "overview" => 6,
+        "analytics" => 5,
+        "publish" => 4,
+        _ => 3,
+    };
+    let accent = accent_of(section);
+    for i in 0..count {
+        let k = i as f64;
+        // Each bubble has its own speed, lane and size.
+        let speed = 9.0 + 5.0 * sin(k * 12.9898) * sin(k * 12.9898);
+        let lane = 0.08 + 0.84 * (k * 0.618034 - floor(k * 0.618034));
+        let radius = 13.0 + 15.0 * (k * 0.414214 - floor(k * 0.414214));
+        let travel = h + radius * 4.0;
+        let trip = (t * speed + k * 311.0) / travel;
+        let along = trip - floor(trip);
+        let x = w * lane + 22.0 * sin(t * 0.6 + k * 2.4);
+        let y = h + radius * 2.0 - along * travel;
+        // Fade in at the bottom, out at the top.
+        let fade = clamp(along * 8.0, 0.0, 1.0) * clamp((1.0 - along) * 8.0, 0.0, 1.0);
+        yield [x, y, radius, mix(accent, tone::white(), 0.55), 0.10, 0.34 * fade];
+    }
+}
+
+// Called every frame: t is seconds since the app started.
+pub fn scene(section, t, w, h) {
+    let list = [];
+    for b in bubbles(section, t, w, h) {
+        list.push(b);
+    }
+    // The colour clouds turn slowly through the spectrum, each a quarter turn apart.
+    let palette = [];
+    for i in 0..4 {
+        let hue = 0.62 + 0.25 * (i as f64) + 0.035 * sin(t * 0.11 + (i as f64) * 1.7);
+        palette.push(hsl(hue, 0.92, 0.58));
+    }
+    #{
+        bubbles: list,
+        palette: palette,
+        // The background breathes.
+        energy: 1.0 + 0.18 * sin(t * 0.23),
     }
 }

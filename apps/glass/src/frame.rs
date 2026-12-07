@@ -123,6 +123,16 @@ fn frame(mut contexts: EguiContexts, mut dash: ResMut<Dash>, mut script: ResMut<
 
     layer.begin();
     let theme = Theme::load(script, &dash.section, dash.dark, &mut layer);
+    // The script's scene: the colour of the clouds, their life, and the soap bubbles.
+    let scene = script.call("scene", (dash.section.clone(), dash.now, ctx.content_rect().width() as f64, ctx.content_rect().height() as f64)).unwrap_or(Value::Null);
+    if let Some(palette) = scene["palette"].as_array().filter(|p| p.len() == 4) {
+        for (i, c) in palette.iter().enumerate() {
+            layer.palette[i] = nums(c, layer.palette[i]);
+        }
+    }
+    if scene["energy"].is_number() {
+        layer.energy = num(&scene["energy"], layer.energy);
+    }
     ui::style(&ctx, &theme);
     let screen = ctx.content_rect();
     layer.pointer = ctx.pointer_latest_pos().unwrap_or(pos2(-1000.0, -1000.0));
@@ -155,6 +165,14 @@ fn frame(mut contexts: EguiContexts, mut dash: ResMut<Dash>, mut script: ResMut<
     }
     screens::cards::dialog(&mut cx, dash, &ctx, rect_of(&layout["dialog"]));
     toasts(&mut cx, dash, &ctx);
+    // Soap bubbles drift in front of everything; text stays on top of them.
+    for b in scene["bubbles"].as_array().map(|b| b.as_slice()).unwrap_or(&[]).iter().take(12) {
+        let [x, y, r] = nums(b, [0.0, 0.0, 0.0]);
+        let opacity = num(&b[5], 0.3).clamp(0.0, 1.0) * cx.fade.max(0.25);
+        if r > 1.0 && opacity > 0.01 {
+            cx.glass(Rect::from_center_size(pos2(x, y), egui::Vec2::splat(r * 2.0)), r, Some((ui::rgb(nums(&b[3], [1.0, 1.0, 1.0])), num(&b[4], 0.1))), opacity, 0.0, screen);
+        }
+    }
     Ok(())
 }
 
