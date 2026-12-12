@@ -94,7 +94,7 @@ pub fn tools() -> Vec<Value> {
         tool("site_remove", "Remove one list item from the site settings, for example `figures[1]` or `games[id=dragon]`.", schema(json!({"path": s}), &["path"])),
         tool("site_move", "Move a list item to another place in its list (order on the page). `path` is the list, `from` and `to` are indexes from 0.",
              schema(json!({"path": s, "from": {"type": "integer", "minimum": 0}, "to": {"type": "integer", "minimum": 0}}), &["path", "from", "to"])),
-        tool("site_list_images", "List the pictures the site can show: paths in the resume repo's Showcase folder. Optional text filter.", schema(json!({"query": s}), &[])),
+        tool("site_list_images", "List the pictures the site can show: Showcase/ in the resume repo and photos/ in the site assets. Optional text filter.", schema(json!({"query": s}), &[])),
         tool("site_get_page", "Read the Markdown of one content page (My Story, Uses, Archive, ...) by its slug.", schema(json!({"slug": s}), &["slug"])),
         tool("site_set_page", "Write the Markdown of a content page. A new slug creates the page; title, nav, in_nav and in_footer set its entry in content.toml. The file starts with frontmatter: title, description. Nothing is committed.",
              schema(json!({"slug": s, "markdown": s, "title": s, "nav": s, "in_nav": {"type": "boolean"}, "in_footer": {"type": "boolean"}}), &["slug", "markdown"])),

@@ -300,7 +300,7 @@ pub fn default_targets() -> Vec<ComposeTarget> {
         t("readme", "Resume repo README (public landing)", "resume", "README.md", false,
           "Public landing page of the resume repository. Recruiters read it on GitHub. Keep existing links, tables and the file's structure unless the need says otherwise.".into()),
         t("site-content", "Site · Home data (content.toml)", "site", "src/content.toml", false,
-          "Data file of the Astro site. Output must be valid TOML. Keep every table, key and comment that the site code reads; update texts (pitch, figures, games, captions, bullets) from the cards. Image paths are relative to the resume repo root and must point to files listed in card images.".into()),
+          "Data file of the Astro site. Output must be valid TOML. Keep every table, key and comment that the site code reads; update texts (pitch, figures, games, captions, bullets) from the cards. Preserve note ids and game links. Keep existing photos/ paths for site assets. Use Showcase/ paths for new resume images listed on cards.".into()),
         t("site-story", "Site · My Story page", "site", "src/content/pages/story.md", false,
           "The My Story page: a first-person narrative built from story, experience and education cards, 600–900 words, a few `##` headings, no bullet lists of skills. Start the file with a frontmatter block: title, description.".into()),
         t("site-uses", "Site · Uses page", "site", "src/content/pages/uses.md", false,

@@ -17,27 +17,32 @@ pub const SECTION_IDS: [&str; 4] = ["work", "tools", "projects", "skills"];
 
 /// What an AI client needs to know to change the site. Also shown by `site_schema`.
 pub const SCHEMA: &str = r##"vchudaev.dev is configured by src/content.toml (read it with site_get) and by Markdown page files.
-Every key is optional; the site has a default for each. Image paths are relative to the root of the
-vchudaev_resume repo (list them with site_list_images). Nothing is published until `publish` is called.
+Every key is optional; the site has a default for each. Image paths use Showcase/ in vchudaev_resume or photos/ under src/assets in the site repo (list them with site_list_images). Nothing is published until `publish` is called.
 
 Paths for site_get / site_set / site_insert / site_remove / site_move:
   dot keys and indexes:  site.pitch   theme.accent   games[0].title   games[id=pantheon].gallery[2].caption
   [key=value] picks the list item whose key has that value.
 
-[site]      title, display_name, role, pitch, resume_md (path in the resume repo), base_url
+[site]      title, display_name, role, pitch, description, resume_md (path in the resume repo), base_url
 [theme]     band, band_dark, accent, ink, background, background_dark, card, card_dark  (hex colours, "#rrggbb")
             heading_font, body_font (Google Fonts family names), radius (0-40, px)
-[hero]      primary_label, primary_href, resume_label, show_resume (bool)
+[hero]      headline, intro, photo (bare filename), photo_alt, primary_label, primary_href, resume_label, show_resume (bool)
 [contact]   title, text
 [footer]    text  ("" = "(c) year name - location")
 [[figures]] value, label                       big numbers under the hero; an empty list hides the row
-[[sections]] id (work | tools | projects | skills), nav (menu label, "" = not in the menu), title, intro,
+[[sections]] id (work | tools | projects | skills), nav (menu label, "" = not in the menu), kicker, title, intro, lead, note,
+            photo (bare filename), photo_alt, photo_caption, tools_title, interests_title, show_skills, show_career,
             dark (bool), enabled (bool), career_title (skills only). The list order is the page order.
-[[games]]   id, title, short, kind, stat, company, years, cover (image), hero (image), tall (bool), tags [..],
+[[games]]   id, title, short, kind, stat, role, platform, about, summary, lead_bullets, company, years, cover (image), hero (image), tall (bool), tags [..],
             link_label, link_url, resume_project, bullets [..] (overrides the resume bullets), max_bullets,
             gallery [{ image, caption }], gallery_folder, max_gallery
+[[notes]]   id (unique slug, required with game), game (optional games.id), title, where, text, tags [..]
+            Keep ids stable for #note-<id> links. A game displays links to all matching notes under its summary.
+[about]     text, photo (bare filename), photo_alt
+[[interests]] title, text
+[[stack]]   label, items
 [[tools]]   image, title, text
-[[projects]] title, text, stack, image, alt, link_label, link_url
+[[projects]] title, enabled, status, text, stack, image, alt, link_label, link_url
 [[pages]]   slug (a-z, 0-9, -), title, nav, file (src/content/pages/<slug>.md), in_nav, in_footer, enabled
             Use site_get_page / site_set_page for the text. A page file starts with frontmatter
             (title, description) and is Markdown: headings, lists, quotes, tables, code, and images written as
@@ -441,7 +446,7 @@ pub fn move_item(root: &mut Value, path: &str, from: usize, to: usize) -> Result
 
 // ---- images and pages
 
-/// Every picture in the resume repo's Showcase folder, as repo-relative paths.
+/// Paths accepted by the site's image loader.
 pub fn images(settings: &Settings) -> Vec<String> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -462,6 +467,8 @@ pub fn images(settings: &Settings) -> Vec<String> {
     let root = settings.repo_path("resume");
     let mut out = vec![];
     walk(&root.join("Showcase"), &root, &mut out);
+    let assets = settings.repo_path("site").join("src/assets");
+    walk(&assets.join("photos"), &assets, &mut out);
     out.sort();
     out
 }
@@ -519,10 +526,15 @@ fn is_hex(s: &str) -> bool {
 pub fn check(settings: &Settings, root: &Value) -> Vec<String> {
     let mut out = vec![];
     let resume = settings.repo_path("resume");
+    let assets = settings.repo_path("site").join("src/assets");
+    let image_exists = |path: &str| {
+        let root = if path.starts_with("photos/") { &assets } else { &resume };
+        root.join(path).is_file()
+    };
     let mut image = |what: String, v: &Value| {
         if let Some(p) = v.as_str().filter(|p| !p.is_empty()) {
-            if !resume.join(p).is_file() {
-                out.push(format!("{what}: the image \"{p}\" is not in the resume repo."));
+            if !image_exists(p) {
+                out.push(format!("{what}: the image \"{p}\" was not found."));
             }
         }
     };
@@ -586,6 +598,18 @@ pub fn check(settings: &Settings, root: &Value) -> Vec<String> {
             out.push(format!("sections[{i}]: id must be one of {}.", SECTION_IDS.join(", ")));
         }
     }
+    let games = list("games");
+    let mut note_ids = std::collections::BTreeSet::new();
+    for (i, note) in list("notes").iter().enumerate() {
+        let game = note["game"].as_str().unwrap_or("");
+        let id = note["id"].as_str().unwrap_or("");
+        if !game.is_empty() && !games.iter().any(|g| g["id"] == game) {
+            out.push(format!("notes[{i}].game: unknown game {game}."));
+        }
+        if (!id.is_empty() || !game.is_empty()) && (!valid_slug(id) || !note_ids.insert(id.to_owned())) {
+            out.push(format!("notes[{i}].id: use a unique slug for linked notes."));
+        }
+    }
     let mut slugs = std::collections::BTreeSet::new();
     for (i, p) in list("pages").iter().enumerate() {
         let slug = p["slug"].as_str().unwrap_or("");
@@ -607,9 +631,9 @@ pub fn check(settings: &Settings, root: &Value) -> Vec<String> {
                             if let Some((_, tail)) = rest.split_once("](") {
                                 let path = tail.trim_end_matches(')');
                                 if path.contains("://") {
-                                    out.push(format!("page {slug}: the image {path} is a web address. Only images from the resume repo are shown."));
-                                } else if !resume.join(path).is_file() {
-                                    out.push(format!("page {slug}: the image \"{path}\" is not in the resume repo."));
+                                    out.push(format!("page {slug}: the image {path} is a web address. Use Showcase/ or photos/ paths."));
+                                } else if !image_exists(path) {
+                                    out.push(format!("page {slug}: the image \"{path}\" was not found."));
                                 }
                             }
                         }
@@ -633,7 +657,7 @@ pub fn check(settings: &Settings, root: &Value) -> Vec<String> {
     }
     let md = root["site"]["resume_md"].as_str().unwrap_or("");
     if !md.is_empty() && !resume.join(md).is_file() {
-        out.push(format!("site.resume_md: \"{md}\" is not in the resume repo."));
+        out.push(format!("site.resume_md: \"{md}\" was not found."));
     }
     out
 }
@@ -758,6 +782,42 @@ cover = "Showcase/c.png"
         let edited = d.render().unwrap();
         assert_eq!(edited.lines().count(), text.lines().count());
         assert_eq!(edited.lines().zip(text.lines()).filter(|(a, b)| a != b).count(), 1);
+    }
+
+    #[test]
+    #[ignore = "requires SITE_DIR and RESUME_DIR checkouts"]
+    fn validate_portfolio_checkout() {
+        let settings = Settings {
+            site_repo: std::env::var("SITE_DIR").unwrap(),
+            resume_repo: std::env::var("RESUME_DIR").unwrap(),
+            ..Settings::default()
+        };
+        let mut doc = SiteDoc::load(&settings).unwrap();
+        let issues = check(&settings, &doc.json);
+        assert!(issues.is_empty(), "{issues:?}");
+        let rendered = doc.render().unwrap();
+        assert_eq!(SiteDoc::parse(doc.path.clone(), &rendered).unwrap().json, doc.json);
+    }
+
+    #[test]
+    fn linked_notes_and_local_photos() {
+        let dir = std::env::temp_dir().join(format!("portfolio-test-{}", std::process::id()));
+        let photos = dir.join("src/assets/photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(photos.join("scene.jpg"), b"test").unwrap();
+        let settings = Settings {
+            site_repo: dir.to_string_lossy().into_owned(),
+            resume_repo: dir.join("resume").to_string_lossy().into_owned(),
+            ..Settings::default()
+        };
+        let mut data = json!({"games":[{"id":"pc","title":"PC","cover":"photos/scene.jpg"}],
+                              "notes":[{"id":"ai","game":"pc"},{"title":"Unlinked"}]});
+        assert!(images(&settings).contains(&"photos/scene.jpg".to_string()));
+        assert!(check(&settings, &data).is_empty());
+        data["notes"][1] = json!({"id":"ai","game":"missing"});
+        let errors = check(&settings, &data).join(" ");
+        assert!(errors.contains("notes[1].id") && errors.contains("notes[1].game"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
